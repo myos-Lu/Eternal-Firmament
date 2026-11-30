@@ -11,15 +11,17 @@ MM_PMM_DIR    = kernel/mm/pmm
 MM_PAGING_DIR = kernel/mm/paging
 USER_PUBLIC   = users/public
 KEYBOARD_DIR  = drivers/keyboard
+DISK_DIR      = drivers/disk
+FS_DIR        = kernel/fs
 
-CFLAGS   = -nostdlib -ffreestanding -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -fno-stack-protector -fno-pic -fno-pie -O0 -g -Wall -I$(KERNEL_INC) -I$(TD_DIR) -I$(MM_PMM_DIR) -I$(MM_PAGING_DIR) -I$(KEYBOARD_DIR)
+CFLAGS   = -nostdlib -ffreestanding -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -fno-stack-protector -fno-pic -fno-pie -O0 -g -Wall -I$(KERNEL_INC) -I$(TD_DIR) -I$(MM_PMM_DIR) -I$(MM_PAGING_DIR) -I$(KEYBOARD_DIR) -I$(DISK_DIR) -I$(FS_DIR)
 CFLAGS_W = $(CFLAGS) -fshort-wchar
 
 BOOTLOADER = bootloader.efi
 KERNEL     = kernel.elf
 IMAGE      = disk.img
 
-KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o user_image.o user_blob.o
+KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o ata.o efs.o vfs.o user_image.o user_blob.o
 
 .PHONY: all clean run
 
@@ -61,6 +63,15 @@ utils.o: $(KI_DIR)/utils.c
 keyboard.o: $(KEYBOARD_DIR)/keyboard.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
+ata.o: $(DISK_DIR)/ata.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+efs.o: $(FS_DIR)/efs.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+vfs.o: $(FS_DIR)/vfs.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
 shell.o: $(USER_PUBLIC)/shell.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -89,11 +100,18 @@ $(IMAGE): $(BOOTLOADER) $(KERNEL)
 	mcopy -i $(IMAGE) $(BOOTLOADER) ::EFI/BOOT/BOOTX64.EFI
 	mcopy -i $(IMAGE) $(KERNEL) ::kernel.elf
 
-run: $(IMAGE)
-	qemu-system-x86_64 -machine q35 -m 256M \
+FSIMAGE = fs.img
+
+$(FSIMAGE):
+	dd if=/dev/zero of=$(FSIMAGE) bs=1M count=64 status=none
+
+run: $(IMAGE) $(FSIMAGE)
+	test -f OVMF_VARS.fd || cp /usr/share/OVMF/OVMF_VARS_4M.fd ./OVMF_VARS.fd
+	qemu-system-x86_64 -machine pc -m 256M \
 	 -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
 	 -drive if=pflash,format=raw,file=./OVMF_VARS.fd \
 	 -drive file=$(IMAGE),format=raw,if=ide \
+	 -drive file=$(FSIMAGE),format=raw,if=ide \
 	 -display none -serial stdio -net none
 
 clean:

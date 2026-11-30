@@ -1,5 +1,6 @@
 #include "syscall.h"
 #include "sched.h"
+#include "vfs.h"
 
 extern void serial_write(const char *s);
 extern char keyboard_getchar(void);
@@ -32,6 +33,18 @@ static int user_writable(uint64_t p, uint64_t len) {
 
 static void copy_out(uint64_t dst, const void *src, uint64_t len) {
     for (uint64_t i = 0; i < len; i++) ((char *)(uintptr_t)dst)[i] = ((const char *)src)[i];
+}
+
+
+static int copy_str_in(uint64_t p, char *dst, int max) {
+    for (int i = 0; i < max; i++) {
+        if (!user_range_ok(p + (uint64_t)i, 1)) return -1;
+        char c = ((char *)(uintptr_t)(p + (uint64_t)i))[0];
+        dst[i] = c;
+        if (!c) return 0;
+    }
+    dst[max - 1] = 0;
+    return 0;
 }
 
 void syscall_handler(struct regs *r) {
@@ -109,6 +122,93 @@ void syscall_handler(struct regs *r) {
             if (!user_writable(r->rdi, sizeof(st))) { r->rax = (uint64_t)-1; break; }
             copy_out(r->rdi, &st, sizeof(st));
             r->rax = 0;
+            break;
+        }
+        case SYS_OPEN: {
+            char path[128];
+            if (copy_str_in(r->rdi, path, (int)sizeof(path)) != 0) { r->rax = (uint64_t)-1; break; }
+            int fd = -1;
+            int rc = vfs_open(sched_get_current(), path, (int)r->rsi, &fd);
+            r->rax = rc != 0 ? (uint64_t)rc : (uint64_t)fd;
+            break;
+        }
+        case SYS_CLOSE: {
+            r->rax = (uint64_t)vfs_close(sched_get_current(), (int)r->rdi);
+            break;
+        }
+        case SYS_READ: {
+            if (!user_writable(r->rsi, r->rdx)) { r->rax = (uint64_t)-1; break; }
+            uint32_t done = 0;
+            int rc = vfs_read(sched_get_current(), (int)r->rdi, (void *)(uintptr_t)r->rsi, (uint32_t)r->rdx, &done);
+            r->rax = rc != 0 ? (uint64_t)rc : (uint64_t)done;
+            break;
+        }
+        case SYS_WRITE_FILE: {
+            if (!user_range_ok(r->rsi, r->rdx)) { r->rax = (uint64_t)-1; break; }
+            int rc = vfs_write(sched_get_current(), (int)r->rdi, (const void *)(uintptr_t)r->rsi, (uint32_t)r->rdx);
+            r->rax = rc != 0 ? (uint64_t)rc : r->rdx;
+            break;
+        }
+        case SYS_LSEEK: {
+            r->rax = (uint64_t)vfs_lseek(sched_get_current(), (int)r->rdi, (long)r->rsi, (int)r->rdx);
+            break;
+        }
+        case SYS_FSTAT: {
+            char path[128];
+            struct efs_stat st;
+            if (copy_str_in(r->rdi, path, (int)sizeof(path)) != 0) { r->rax = (uint64_t)-1; break; }
+            if (!user_writable(r->rsi, sizeof(st))) { r->rax = (uint64_t)-1; break; }
+            int rc = vfs_stat_path(sched_get_current(), path, &st);
+            if (rc == 0) copy_out(r->rsi, &st, sizeof(st));
+            r->rax = (uint64_t)rc;
+            break;
+        }
+        case SYS_READDIR: {
+            if (!user_writable(r->rsi, r->rdx * sizeof(struct efs_dirent))) { r->rax = (uint64_t)-1; break; }
+            struct efs_dirent tmp[16];
+            int max = (int)r->rdx;
+            if (max > 16) max = 16;
+            int n = vfs_readdir(sched_get_current(), (int)r->rdi, tmp, max);
+            if (n > 0) copy_out(r->rsi, tmp, (uint64_t)n * sizeof(struct efs_dirent));
+            r->rax = (uint64_t)n;
+            break;
+        }
+        case SYS_MKDIR: {
+            char path[128];
+            if (copy_str_in(r->rdi, path, (int)sizeof(path)) != 0) { r->rax = (uint64_t)-1; break; }
+            r->rax = (uint64_t)vfs_mkdir(sched_get_current(), path);
+            break;
+        }
+        case SYS_UNLINK: {
+            char path[128];
+            if (copy_str_in(r->rdi, path, (int)sizeof(path)) != 0) { r->rax = (uint64_t)-1; break; }
+            r->rax = (uint64_t)vfs_unlink(sched_get_current(), path);
+            break;
+        }
+        case SYS_SYNC:
+            r->rax = (uint64_t)vfs_sync();
+            break;
+        case SYS_CHDIR: {
+            char path[128];
+            if (copy_str_in(r->rdi, path, (int)sizeof(path)) != 0) { r->rax = (uint64_t)-1; break; }
+            r->rax = (uint64_t)vfs_chdir(sched_get_current(), path);
+            break;
+        }
+        case SYS_FSINFO: {
+            struct efs_fsinfo fi;
+            if (!user_writable(r->rdi, sizeof(fi))) { r->rax = (uint64_t)-1; break; }
+            efs_fsinfo(&fi);
+            copy_out(r->rdi, &fi, sizeof(fi));
+            r->rax = 0;
+            break;
+        }
+        case SYS_GETCWD: {
+            char cwd[128];
+            if (!user_writable(r->rdi, r->rsi)) { r->rax = (uint64_t)-1; break; }
+            int n = vfs_getcwd(sched_get_current(), cwd, 128);
+            if (n < 0) { r->rax = (uint64_t)n; break; }
+            copy_out(r->rdi, cwd, (uint64_t)n + 1);
+            r->rax = (uint64_t)n;
             break;
         }
         default:

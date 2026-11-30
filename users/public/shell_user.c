@@ -1,5 +1,7 @@
 typedef unsigned long u64;
 typedef unsigned int u32;
+typedef unsigned short u16;
+typedef unsigned char u8;
 
 #define SYS_WRITE    1
 #define SYS_TICKS    5
@@ -8,6 +10,19 @@ typedef unsigned int u32;
 #define SYS_REBOOT   8
 #define SYS_STAT     9
 #define SYS_SLEEP    4
+#define SYS_OPEN      10
+#define SYS_CLOSE     11
+#define SYS_READ      12
+#define SYS_WRITE_FILE 13
+#define SYS_LSEEK     14
+#define SYS_FSTAT     15
+#define SYS_READDIR   16
+#define SYS_MKDIR     17
+#define SYS_UNLINK    18
+#define SYS_SYNC      19
+#define SYS_CHDIR     20
+#define SYS_GETCWD    21
+#define SYS_FSINFO    22
 #define SYS_READ_KEY 31
 #define SYS_EXIT     60
 
@@ -122,18 +137,20 @@ static void cpuid_(u32 leaf, u32 *a, u32 *b, u32 *c, u32 *d) {
     __asm__ volatile ("cpuid" : "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d) : "a"(leaf));
 }
 
-#define CMD_COUNT 17
+#define CMD_COUNT 25
 
 static const char kCmdName[CMD_COUNT][10] = {
     "help", "\\h", "ef", "exit",
     "ps", "mem", "uptime", "stat", "sleep", "reboot",
-    "calc", "echo", "repeat", "history", "cpu", "bench", "rand"
+    "calc", "echo", "repeat", "history", "cpu", "bench", "rand",
+    "ls", "cat", "write", "mkdir", "rm", "cd", "pwd", "df"
 };
 
 static const char kCmdUsage[CMD_COUNT][24] = {
     "help", "\\h", "ef -v", "exit",
     "ps", "mem", "uptime", "stat", "sleep <ms>", "reboot",
-    "calc <expr>", "echo <text>", "repeat <n> <cmd>", "history", "cpu", "bench", "rand [max]"
+    "calc <expr>", "echo <text>", "repeat <n> <cmd>", "history", "cpu", "bench", "rand [max]",
+    "ls [path]", "cat <file>", "write <file> <text>", "mkdir <dir>", "rm <file>", "cd <dir>", "pwd", "df"
 };
 
 static const char kCmdDesc[CMD_COUNT][44] = {
@@ -144,13 +161,17 @@ static const char kCmdDesc[CMD_COUNT][44] = {
     "Integer arithmetic, e.g. calc 1+2*3", "Print the given text",
     "Run a command n times", "Show last 10 commands",
     "Show CPU vendor and features", "Time a fixed loop with rdtsc",
-    "Print a pseudo random number"
+    "Print a pseudo random number",
+    "List a directory", "Print file contents", "Write text into a file",
+    "Create a directory", "Remove a file", "Change directory", "Show current path",
+    "Show filesystem block usage"
 };
 
 static const unsigned char kCmdGroup[CMD_COUNT] = {
     1, 1, 1, 1,
     2, 2, 2, 2, 2, 2,
-    3, 3, 3, 3, 3, 3, 3
+    4, 4, 4, 4, 4, 4, 4,
+    3, 3, 3, 3, 3, 3, 3, 3
 };
 
 static int cmd_lookup(const char *name) {
@@ -205,9 +226,9 @@ static void cmd_help(int argc, char **argv) {
 
     write_str("\r\n");
     write_str("  keys  Tab complete, Up/Down history, Ctrl-P/N history\r\n");
-    write_str("        Ctrl-A/E line ends, Ctrl-B/F move, Ctrl-K/U/W kill\r\n");
-    write_str("        Ctrl-T swap, Ctrl-L clear screen, Ctrl-C cancel line\r\n");
-    write_str("        Ctrl-K/U/W kill, Ctrl-Y yank (repeat to cycle)\r\n");
+    write_str("        Ctrl-A line start, Ctrl-E line end, Ctrl-B/F move\r\n");
+    write_str("        Ctrl-K kill to end, Ctrl-U kill to start, Ctrl-W kill word\r\n");
+    write_str("        Ctrl-Y yank, Ctrl-T swap, Ctrl-L clear, Ctrl-C cancel\r\n");
 }
 
 static void cmd_ef(int argc, char **argv) {
@@ -518,6 +539,166 @@ static void cmd_rand(int argc, char **argv) {
     write_str("\r\n");
 }
 
+
+struct fsde {
+    u32 inode;
+    u8 type;
+    u8 name_len;
+    u8 pad[2];
+    char name[24];
+} __attribute__((packed));
+
+struct fsstat {
+    u32 inode;
+    u32 size;
+    u32 blocks;
+    u32 mtime;
+    u32 type;
+    u32 nlink;
+};
+
+struct fsinfo {
+    u32 total_blocks;
+    u32 free_blocks;
+    u32 inode_count;
+    u32 free_inodes;
+};
+
+
+static void cmd_pwd(void) {
+    char buf[128];
+    long n = sys3(SYS_GETCWD, (long)buf, 128, 0);
+    if (n < 0) { write_str("pwd: failed\r\n"); return; }
+    write_str(buf);
+    write_str("\r\n");
+}
+
+static void cmd_cd(int argc, char **argv) {
+    if (argc < 2) { write_str("usage: cd <dir>\r\n"); return; }
+    long r = sys3(SYS_CHDIR, (long)argv[1], 0, 0);
+    if (r < 0) { write_str("cd: no such directory: "); write_str(argv[1]); write_str("\r\n"); }
+}
+
+static void cmd_mkdir(int argc, char **argv) {
+    if (argc < 2) { write_str("usage: mkdir <dir>\r\n"); return; }
+    long r = sys3(SYS_MKDIR, (long)argv[1], 0, 0);
+    if (r < 0) { write_str("mkdir: failed\r\n"); }
+}
+
+static void cmd_rm(int argc, char **argv) {
+    if (argc < 2) { write_str("usage: rm <file>\r\n"); return; }
+    long r = sys3(SYS_UNLINK, (long)argv[1], 0, 0);
+    if (r < 0) { write_str("rm: failed\r\n"); }
+}
+
+static void cmd_df(void) {
+    struct fsinfo fi;
+    long r = sys3(SYS_FSINFO, (long)&fi, 0, 0);
+    if (r < 0) { write_str("df: failed\r\n"); return; }
+    u32 used = fi.total_blocks - fi.free_blocks;
+    write_str("blocks  total ");
+    write_num((long)fi.total_blocks);
+    write_str("  used ");
+    write_num((long)used);
+    write_str("  free ");
+    write_num((long)fi.free_blocks);
+    write_str("\r\n");
+    write_str("inodes  total ");
+    write_num((long)fi.inode_count);
+    write_str("  free ");
+    write_num((long)fi.free_inodes);
+    write_str("\r\n");
+    write_str("usage   ");
+    write_num((long)fi.free_blocks / 4096);
+    write_str(" MiB free of 64 MiB\r\n");
+}
+
+static void join_dir(const char *dir, const char *name, char *out) {
+    int n = 0;
+    int simple = dir[0] == '.' && dir[1] == 0;
+    if (!simple) {
+        while (dir[n] && n < 100) { out[n] = dir[n]; n++; }
+        if (n > 0 && out[n - 1] != '/') out[n++] = '/';
+    }
+    int k = 0;
+    while (name[k] && n < 126) out[n++] = name[k++];
+    out[n] = 0;
+}
+
+static void cmd_ls(int argc, char **argv) {
+    const char *path = argc > 1 ? argv[1] : ".";
+    long fd = sys3(SYS_OPEN, (long)path, 0, 0);
+    if (fd < 0) { write_str("ls: cannot open "); write_str(path); write_str("\r\n"); return; }
+
+    struct fsde de[8];
+    while (1) {
+        long n = sys3(SYS_READDIR, fd, (long)de, 8);
+        if (n <= 0) break;
+        for (int i = 0; i < n; i++) {
+            char name[26];
+            int k = 0;
+            while (k < de[i].name_len && k < 24) { name[k] = de[i].name[k]; k++; }
+            name[k] = 0;
+
+            if (de[i].type == 2) write_str("d  ");
+            else write_str("f  ");
+            write_pad(name, 20);
+
+            char full[128];
+            join_dir(path, name, full);
+            struct fsstat st;
+            if (sys3(SYS_FSTAT, (long)full, (long)&st, 0) == 0 && de[i].type == 1) {
+                write_num((long)st.size);
+                write_str(" B");
+            }
+            write_str("\r\n");
+        }
+    }
+    sys3(SYS_CLOSE, fd, 0, 0);
+}
+
+static void cmd_cat(int argc, char **argv) {
+    if (argc < 2) { write_str("usage: cat <file>\r\n"); return; }
+    long fd = sys3(SYS_OPEN, (long)argv[1], 0, 0);
+    if (fd < 0) { write_str("cat: cannot open "); write_str(argv[1]); write_str("\r\n"); return; }
+
+    char buf[256];
+    while (1) {
+        long n = sys3(SYS_READ, fd, (long)buf, 256);
+        if (n <= 0) break;
+        sys3(SYS_WRITE, 1, (long)buf, n);
+    }
+    sys3(SYS_CLOSE, fd, 0, 0);
+    write_str("\r\n");
+}
+
+static void cmd_write(int argc, char **argv) {
+    if (argc < 3) { write_str("usage: write <file> <text>\r\n"); return; }
+
+    char text[128];
+    int n = 0;
+    for (int i = 2; i < argc; i++) {
+        if (i > 2 && n < 126) text[n++] = ' ';
+        const char *a = argv[i];
+        while (*a && n < 126) text[n++] = *a++;
+    }
+    text[n++] = '\n';
+    text[n] = 0;
+
+    long fd = sys3(SYS_OPEN, (long)argv[1], 1 | 2 | 4, 0);
+    if (fd < 0) { write_str("write: cannot create "); write_str(argv[1]); write_str("\r\n"); return; }
+
+    long w = sys3(SYS_WRITE_FILE, fd, (long)text, n);
+    sys3(SYS_CLOSE, fd, 0, 0);
+    sys3(SYS_SYNC, 0, 0, 0);
+    if (w < 0) { write_str("write: failed\r\n"); return; }
+    write_str("wrote ");
+    write_num(w);
+    write_str(" bytes to ");
+    write_str(argv[1]);
+    write_str("\r\n");
+}
+
 static void dispatch(struct shell_ctx *ctx, int argc, char **argv) {
     if (argc == 0) return;
 
@@ -545,6 +726,14 @@ static void dispatch(struct shell_ctx *ctx, int argc, char **argv) {
     case 14: cmd_cpu(); return;
     case 15: cmd_bench(); return;
     case 16: cmd_rand(argc, argv); return;
+    case 17: cmd_ls(argc, argv); return;
+    case 18: cmd_cat(argc, argv); return;
+    case 19: cmd_write(argc, argv); return;
+    case 20: cmd_mkdir(argc, argv); return;
+    case 21: cmd_rm(argc, argv); return;
+    case 22: cmd_cd(argc, argv); return;
+    case 23: cmd_pwd(); return;
+    case 24: cmd_df(); return;
     default:
         write_str("Unknown command: ");
         write_str(argv[0]);

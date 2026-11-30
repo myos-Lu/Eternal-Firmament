@@ -12,6 +12,19 @@
 #define SYS_PS                 7
 #define SYS_REBOOT             8
 #define SYS_STAT               9
+#define SYS_OPEN              10
+#define SYS_CLOSE             11
+#define SYS_READ              12
+#define SYS_WRITE_FILE        13
+#define SYS_LSEEK             14
+#define SYS_FSTAT             15
+#define SYS_READDIR           16
+#define SYS_MKDIR             17
+#define SYS_UNLINK            18
+#define SYS_SYNC              19
+#define SYS_CHDIR             20
+#define SYS_GETCWD            21
+#define SYS_FSINFO            22
 #define SYS_READ_KEY          31
 #define SYS_EXIT              60
 

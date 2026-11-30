@@ -41,8 +41,16 @@ objcopy 出来的扁平二进制里它会跑到已映射页之外，一调用就
 | `cpu` | `cpu` | `cpuid` 读厂商串、家族/型号/步进、关键标志 |
 | `bench` | `bench` | `rdtsc` 计时 500 万次空转，给出周期与累加和 |
 | `rand` | `rand [max]` | `rdtsc` 播种的线性同余，给 max 则取模 |
+| `ls` | `ls [path]` | 列目录 |
+| `cat` | `cat <file>` | 打印文件内容 |
+| `write` | `write <file> <text>` | 写文件（覆盖） |
+| `mkdir` | `mkdir <dir>` | 建目录 |
+| `rm` | `rm <file>` | 删文件 |
+| `cd` | `cd <dir>` | 切目录 |
+| `pwd` | `pwd` | 打印当前路径 |
+| `df` | `df` | 块与 inode 用量 |
 
-`help` 屏按四组分段（基础 / 调度器 / 系统 / 工具），每条命令单独一行，
+`help` 屏按四组分段（基础 / 调度器 / 工具 / 文件系统），每条命令单独一行，
 不在同一行用逗号或斜杠并列——有人会照着把逗号一起敲进去。
 
 `help <cmd>` 给单条命令的详情，只打两行：`usage:` 与一句描述。
@@ -218,7 +226,76 @@ v7 改成两个固定预算：
 `mem` 报 `used 344`，`exit` 之后打点值是 `0x138000`，正好是 `312 × 4096`，
 差值 32 页 = 代码 16 + 栈 16，一页不差。打点验证完已撤掉，`/tmp/E4.log` 里没有多余输出。
 
-## 六、目前没有的
+## 七、文件系统命令（v9）
+
+数据盘是独立的 `fs.img`（64 MiB，IDE 第二块盘），块大小 4 KiB，布局与 `FS-DESIGN.md` 一致：
+super 在第 0 块、inode 位图 1、块位图 2、inode 表 3 起、数据区 67 起（16384 块 / 2048 inode）。
+`fs.img` 全零时首次启动自动格式化，之后直接挂载。
+
+| 命令 | 作用 |
+| --- | --- |
+| `ls [path]` | 列目录，缺省列当前目录 |
+| `cat <file>` | 打印文件内容 |
+| `write <file> <text>` | 写入（覆盖），自动补换行 |
+| `mkdir <dir>` | 建目录 |
+| `rm <file>` | 删文件（目录拒绝） |
+| `cd <dir>` | 切目录，支持 `.` `..` 与绝对路径 |
+| `pwd` | 打印当前路径 |
+| `df` | 块与 inode 用量 |
+
+路径解析：`/` 开头从根走，否则从当前目录走；`.` `..` 逐段归一化，`pwd` 永远输出不带尾斜杠的绝对路径。
+
+新增系统调用（用户态只能通过它们碰盘）：
+
+| 号 | 名字 | 号 | 名字 |
+| --- | --- | --- | --- |
+| 10 | open | 17 | mkdir |
+| 11 | close | 18 | unlink |
+| 12 | read | 19 | sync |
+| 13 | write_file | 20 | chdir |
+| 14 | lseek | 21 | getcwd |
+| 15 | fstat | 22 | fsinfo |
+| 16 | readdir | | |
+
+### 七点一、盘怎么被认出来的
+
+`ata_init` 扫四个组合（主/次通道 × 主/从盘位），每个位置发 IDENTIFY `0xEC`，能读到 256 字
+才登记；随后逐个盘读第 0 块看魔数 `EF-SS`，命中的挂载，都没有魔数就挑非启动盘格式化，
+所以不会把 FAT 启动盘当数据盘格式化。
+
+读写一律按单扇区发命令（8 个扇区一次发会在 PIIX 上静默丢命令，状态停在 `0x50` 无 DRQ），
+每扇区等 DRQ、写完读回校验，失败重试三次。压测 40 轮写读，失败 0 次。
+
+### 七点二、写穿缓存
+
+块缓存 8 槽，但**改完立即落盘**（`bc_mark_dirty` 直接 `ata_write_block`），不再是写回。
+位图单独占两块缓冲（`g_ibit` / `g_bbit`），不走缓存，避免被槽位淘汰顺手丢掉。
+挂载顺序必须是"先拷 superblock 到全局，再读两块位图"，反过来会把 superblock 当位图读进来，
+后果是分配器把已用的块再分一次。
+
+### 七点三、实测
+
+```
+ef> ls                 d  .    d  ..    d  dir1
+ef> mkdir dir1         （无输出）
+ef> cd dir1            ef> pwd  →  /dir1
+ef> write note.txt ef-fs works   wrote 12 bytes to note.txt
+ef> cat note.txt       ef-fs works
+ef> cd ..              ef> pwd  →  /
+ef> cat /dir1/note.txt ef-fs works
+ef> rm /dir1/note.txt  ef> df  →  used 69  free 16315 / inodes free 2045
+```
+
+一致性：格式化后 `used 68 / inode free 2046`，`mkdir` 加 1 块 1 inode，写文件再加 1 块 1 inode，
+`rm` 两块都退回去；两次硬关机重启后 `cat` 仍能读出内容，说明写穿 + FLUSH 落地。
+
+### 七点四、机器
+
+q35 的第二块 `-drive if=ide` 落在 `ich9-ahci` 的 SATA 端口（设备路径 `Sata(0x1)`），
+`0x1F0/0x170` 这套 legacy PIO 端口在 q35 上探不到盘；当前 `run` 目标固定 `-machine pc`（PIIX4
+真 IDE）。要在 q35 上跑得补 AHCI 驱动，属于后续工作。
+
+## 八、目前没有的（命令层）
 
 - 引号与转义：`echo "a  b"` 会被切成两个参数；
 - 管道、重定向、`&&`；

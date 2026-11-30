@@ -2,6 +2,7 @@
 #include "paging.h"
 #include "sched.h"
 #include "boot_info.h"
+#include "vfs.h"
 
 typedef unsigned short wchar_t;
 
@@ -107,6 +108,11 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
     pit_init();
     keyboard_init();
     serial_write("PIT, scheduler and keyboard initialized.\r\n");
+
+    if (vfs_init() != 0)
+        serial_write("EF-FS: mount failed\r\n");
+    else
+        serial_write("EF-FS: ready\r\n");
 
     extern uint64_t user_entry_point(void);
     extern uint64_t user_stack_top(void);
