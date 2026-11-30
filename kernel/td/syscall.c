@@ -47,10 +47,13 @@ void syscall_handler(struct regs *r) {
             }
             break;
         }
-        case SYS_EXIT:
-            task_set_state(sched_get_current(), TASK_DEAD);
+        case SYS_EXIT: {
+            task_t *t = sched_get_current();
+            keyboard_set_waiter(NULL);
+            task_set_state(t, TASK_DEAD);
             schedule(r);
             break;
+        }
         case SYS_GET_VERSION:
             serial_write("Eternal Firmament OS v0.1\r\n");
             break;

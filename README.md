@@ -50,6 +50,7 @@ users/public/    用户态 shell（ring3）、最小探针程序与构建脚本
 - **用户态**：GDT 16 项含 `0x1B/0x23/0x28(TSS)`；用户代码 0x400000 只读、栈 0x7FC000–0x800000 可写；syscall 走 `int $0x80`（`1 write` / `31 read_key` / `60 exit`）；异常按 `cs & 3` 分流，CPL3 一律杀任务。
 - **ring3 shell**：`ef -v` / `help` / `\h` / `exit`，行编辑与退格，全部经 syscall 完成，用户程序内无静态变量（`.bss` 不在扁平二进制里）。
 - **阻塞读键**：缓冲区空就登记等待者并 `task_block`，键盘中断压字符后唤醒——空闲时 CPU 约 2%。
+- **任务回收**：`DEAD` 任务保留表项，由下一次调度从别的栈上 `reap`，把 `task_t` 与 4KB 内核栈两页还给 PMM，槽位随之复用（40 轮压测内存零增长）。
 
 ## 文档
 
@@ -65,4 +66,4 @@ GNU Affero General Public License v3.0（AGPL-3.0），全文见 [LICENSE](LICEN
 
 ## 未做
 
-独立地址空间（每任务 PML4 + 切 CR3）、任务槽回收、fd 抽象、文件系统、图形、网络。
+独立地址空间（每任务 PML4 + 切 CR3）、fd 抽象、文件系统、图形、网络。

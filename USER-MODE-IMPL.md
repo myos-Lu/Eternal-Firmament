@@ -145,3 +145,50 @@ ushell (ring3, 唯一前台任务)
 ```
 
 系统调用是用户态唯一入口；`exit` 之后只剩 idle，机器安静停在 2% CPU。
+
+---
+
+# v3：任务槽与内核栈回收
+
+`exit` 之后原本只把任务标成 `DEAD`，槽位靠"表项置空"勉强复用，但 `task_t` 和它 4KB 内核栈这两页**从来没还给 PMM**。
+
+## 挖出来的事实
+
+原来的 `task_set_state(DEAD)` 里藏着这段：
+
+```c
+for (int i = 0; i < MAX_TASKS; i++)
+    if (task_table[i] == task) task_table[i] = NULL;
+while (task_count > 0 && task_table[task_count - 1] == NULL) task_count--;
+if (current_task == task) current_task = NULL;
+```
+
+表项提前摘掉 → 我第一版"在 `schedule()` 开头扫描 `DEAD` 任务"的 reaper **永远看不到它**（日志里 `REAP` 计数为 0，但 40 次创建一次都没失败，正是这个矛盾暴露了问题）。而页没人释放，压测量出来是**每个任务精确漏 2 页（8KB）**。
+
+## 改法
+
+1. `task_set_state()` 的 `DEAD` 分支**只置状态，不再动表**。表项保留，让调度器看得见。
+2. `schedule()` 开头调用 `reap_dead_tasks()`：扫全表，跳过 `is_idle` 和 `current_task`，其余 `DEAD` 的全部 `pmm_free_page(stack_base)` + `pmm_free_page(task)`，再置 `task_table[i] = NULL`。
+3. 跳过 `current_task` 是硬约束——`SYS_EXIT` 里调 `schedule()` 时正踩在这个任务自己的栈上，当场释放等于自杀。等下一次从别的任务栈上调度时才真正回收。
+4. `SYS_EXIT` 顺手清 `kbd_waiter`，避免键盘中断去唤醒一个即将被释放的任务。
+
+## 检验（churn 压力测试）
+
+临时任务循环 40 次"创建一个子任务 → 子任务立刻 `SYS_EXIT`"，每轮读 `pmm_used_memory()`：
+
+```
+CHURN ok=8  used=000000000013B000
+CHURN ok=16 used=000000000013B000
+CHURN ok=24 used=000000000013B000
+CHURN ok=32 used=000000000013B000
+CHURN ok=40 used=000000000013B000
+REAP 次数 = 40          槽位分布 = 40 次全落在 slot 3
+```
+
+内存零增长、槽位每次都被同一个位置复用。单轮明细也印证了时序：创建后 `0x13D000`（+2 页），退出并回收后回到 `0x13B000`。
+
+正式构建回归：`help` / `ef -v` 正常，`exit` 后日志冻结、继续敲键无任何输出也无崩溃、CPU 2%。
+
+## 仍未回收的
+
+用户代码页与用户栈页是**全局加载一次、所有用户任务共享**的，不在任务槽的账上。等做了"每任务独立地址空间 + 切 CR3"之后，这两块才跟着进程一起回收。

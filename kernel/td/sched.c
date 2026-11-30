@@ -179,12 +179,6 @@ void task_set_state(task_t *task, task_state_t new_state) {
     } else if (new_state == TASK_RUNNING) {
         task->enqueue_time = g_ticks;
         task->run_start_tick = g_ticks;
-    } else if (new_state == TASK_DEAD) {
-        for (int i = 0; i < MAX_TASKS; i++) {
-            if (task_table[i] == task) task_table[i] = NULL;
-        }
-        while (task_count > 0 && task_table[task_count - 1] == NULL) task_count--;
-        if (current_task == task) current_task = NULL;
     }
 }
 
@@ -196,6 +190,20 @@ static int sched_has_work(void) {
         if (t->state == TASK_BLOCKED && t->wake_tick > 0) return 1;
     }
     return 0;
+}
+
+static void reap_dead_tasks(void) {
+    for (int i = 0; i < MAX_TASKS; i++) {
+        task_t *t = task_table[i];
+        if (!t || t == current_task) continue;
+        if (t->state != TASK_DEAD) continue;
+        if (t->is_idle) continue;
+
+        uintptr_t stack_base = (uintptr_t)t->stack - KSTACK_SIZE;
+        task_table[i] = NULL;
+        pmm_free_page(stack_base);
+        pmm_free_page((uintptr_t)t);
+    }
 }
 
 static task_t *pick_highest(void) {
@@ -223,6 +231,8 @@ static task_t *pick_highest(void) {
 
 void schedule(struct regs *r) {
     if (task_count == 0) { current_task = NULL; return; }
+
+    reap_dead_tasks();
 
     task_t *best = pick_highest();
 
