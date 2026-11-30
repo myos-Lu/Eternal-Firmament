@@ -77,6 +77,12 @@ objcopy 出来的扁平二进制里它会跑到已映射页之外，一调用就
 | `Ctrl-L` | 清屏（`ESC[2J ESC[H`）后重画本行 |
 | `Ctrl-C` | 打 `^C` 丢掉当前行，重新给提示符 |
 | `Ctrl-P` / `Ctrl-N` | 历史回退 / 前进，等同上下键 |
+| `Ctrl-Y` | 粘回最近一次 kill 的内容；再按一次换成更早的一条（yank-pop） |
+
+**kill 环**：`Ctrl-K` / `Ctrl-U` / `Ctrl-W` 删掉的文本不再直接丢弃，而是压进一个
+6 槽的环，每槽最多 64 字符，写在 `shell_ctx` 里（同样在栈上）。`Ctrl-Y` 先插入最新一条；
+如果上一次操作就是 `Ctrl-Y`，再按一次会先把刚才插进去的那段删掉，换成环里更早的一条，
+转完一圈回到最新。按下任何其他键就结束这一轮 yank。
 
 命令名大小写敏感：`Echo` 不是 `echo`，会走到 `Unknown command`。
 
@@ -172,6 +178,8 @@ ef> ech      Ctrl-T         → ef> ehc（交换末两字符）
 ef> ps  Ctrl-A, x, Ctrl-E, y → ef> xpsy
 ef> calc 1+  Ctrl-C         → ^C 丢弃本行
 ef> Ctrl-P / Ctrl-N         → 历史回放再退回空白行
+ef> echo abcdef  Ctrl-W, Ctrl-Y   → ef> echo abcdef，回车打出 abcdef
+ef> aaa Ctrl-U; bbb Ctrl-U; Ctrl-Y Ctrl-Y → 先 bbb 再换成 aaa（yank-pop）
 ```
 
 行内光标（`/tmp/C8.log`）：
@@ -187,10 +195,34 @@ ef> ps           Home 再 End        → 光标回行尾，回车正常执行
 历史翻页：先敲 `ps` 再敲 `mem`，连按两次上键回放 `ps` 前面那条，再按下键回到最新一条。
 Tab 显示候选时按表的定义顺序排（`ef` / `exit` / `echo`），不是字母序。
 
+## 五点六、用户态页数
+
+v6 之前代码区按 blob 实际大小动态映射（当时 4 页），栈 4 页；每加一段功能都在逼近上限。
+v7 改成两个固定预算：
+
+| 区域 | 页数 | 地址 |
+| --- | --- | --- |
+| 代码区 | 16 页（64 KiB） | `0x400000` 起 |
+| 用户栈 | 16 页（64 KiB） | `0x800000` 往下 |
+
+代码区按 `max(blob 大小, 16 页)` 映射，多出来的页零填充且只读，留给后续长个子的
+`.text` / `.rodata`；栈扩到 64 KiB，`shell_ctx`（历史 1280 字节 + kill 环 384 字节）
+和 `repeat` 的递归调用都宽裕了。
+
+顺带补了**退出回收**：`reap_dead_tasks()` 遇到 `is_user` 的任务先调
+`user_image_unload()`，把代码区与栈的每一页 `mmu_virt_to_phys` 找到物理页、
+`mmu_unmap_page` 拆映射、`pmm_free_page` 还回去。以前这两块从不回收，
+4 页栈时漏得不多，16 页就会明显。
+
+实测（`/tmp/E3.log`，临时给 `reap` 加了 `serial_print_hex(pmm_used_memory())` 打点）：
+`mem` 报 `used 344`，`exit` 之后打点值是 `0x138000`，正好是 `312 × 4096`，
+差值 32 页 = 代码 16 + 栈 16，一页不差。打点验证完已撤掉，`/tmp/E4.log` 里没有多余输出。
+
 ## 六、目前没有的
 
 - 引号与转义：`echo "a  b"` 会被切成两个参数；
 - 管道、重定向、`&&`；
 - Tab 只补命令名，参数位置（比如路径）没有补全；
 - 没有多行缓冲区与横向滚动区：命令一长就只能靠 128 字符截断；
-- 没有 yank 环：`Ctrl-K`/`Ctrl-U`/`Ctrl-W` 删掉的内容直接丢弃，不能 `Ctrl-Y` 粘回来。
+- kill 环只有 6 槽、每槽 64 字符，超出就截断；
+- 没有正则式搜索历史（`Ctrl-R` 那类）。
