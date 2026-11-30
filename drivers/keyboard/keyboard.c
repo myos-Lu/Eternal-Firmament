@@ -98,6 +98,26 @@ void keyboard_set_waiter(task_t *t) {
     kbd_waiter = t;
 }
 
+#define COM1_LSR 0x3FD
+#define COM1_DATA 0x3F8
+
+int serial_input_pending(void) {
+    return (inb(COM1_LSR) & 1) != 0;
+}
+
+char serial_input_getchar(void) {
+    if (!serial_input_pending()) return 0;
+    return (char)inb(COM1_DATA);
+}
+
+void serial_input_poll(void) {
+    if (!kbd_waiter) return;
+    if (!serial_input_pending()) return;
+    task_t *w = kbd_waiter;
+    kbd_waiter = NULL;
+    task_wake_now(w);
+}
+
 void keyboard_interrupt_handler(void) {
     if (!(inb(KEYBOARD_STATUS_PORT) & 1)) return;
     uint8_t scancode = inb(KEYBOARD_DATA_PORT);

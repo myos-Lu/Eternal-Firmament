@@ -4,6 +4,7 @@
 
 extern void serial_write(const char *s);
 extern char keyboard_getchar(void);
+extern char serial_input_getchar(void);
 extern void keyboard_set_waiter(task_t *t);
 extern uint64_t mmu_virt_to_phys(uint64_t virt_addr);
 
@@ -63,6 +64,7 @@ void syscall_handler(struct regs *r) {
         }
         case SYS_READ_KEY: {
             char c = keyboard_getchar();
+            if (c == 0) c = serial_input_getchar();
             if (c == 0) {
                 r->rax = 0;
                 keyboard_set_waiter(sched_get_current());

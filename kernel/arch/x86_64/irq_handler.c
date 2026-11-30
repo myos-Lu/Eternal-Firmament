@@ -18,6 +18,8 @@ static void kill_user_task(struct regs *r, uint64_t vector) {
 
 void isr_handler(struct regs *r) {
     if (r->int_no == 32) {
+        extern void serial_input_poll(void);
+        serial_input_poll();
         sched_tick(r);
         outb(0x20, 0x20);
         return;
