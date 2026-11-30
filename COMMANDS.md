@@ -62,6 +62,22 @@ objcopy 出来的扁平二进制里它会跑到已映射页之外，一调用就
   翻成 `ESC [ A/B/D/C/H/F` 与 `ESC [ 3 ~` 塞进键缓冲；shell 读到 `ESC` 就再读后续字节判断。
 - Tab 键 `0x0F` 也补进了映射表。
 
+**Ctrl 修饰与 Emacs 键位**：驱动加了 `ctrl_down`（左 Ctrl `0x1D`，右 Ctrl 是 `E0 1D`），
+按住 Ctrl 打字母时把 `a`–`z` 翻成 `0x01`–`0x1A` 再进缓冲。shell 收到这些控制码就执行对应动作：
+
+| 键 | 动作 |
+| --- | --- |
+| `Ctrl-A` / `Ctrl-E` | 光标到行首 / 行尾 |
+| `Ctrl-B` / `Ctrl-F` | 左移 / 右移一格 |
+| `Ctrl-D` | 删光标处字符（行空时不动） |
+| `Ctrl-K` | 删光标到行尾 |
+| `Ctrl-U` | 删整行 |
+| `Ctrl-W` | 删光标前一个词（先跳空格再跳非空格） |
+| `Ctrl-T` | 交换光标前的两个字符（在行尾时交换最后两个） |
+| `Ctrl-L` | 清屏（`ESC[2J ESC[H`）后重画本行 |
+| `Ctrl-C` | 打 `^C` 丢掉当前行，重新给提示符 |
+| `Ctrl-P` / `Ctrl-N` | 历史回退 / 前进，等同上下键 |
+
 命令名大小写敏感：`Echo` 不是 `echo`，会走到 `Unknown command`。
 
 ## 三、支撑这些命令的五个新系统调用
@@ -145,6 +161,19 @@ ef> help nosuch
 help: no such command nosuch
 ```
 
+Emacs 键位（`/tmp/D1.log`、`/tmp/D2.log`）：
+
+```
+ef> pxs      Left, Ctrl-D   → ef> px
+ef> helpmeow Ctrl-W         → 整词删掉，行清空
+ef> ps  uptime  Ctrl-W      → ef> ps  （尾空格与单词一起删）
+ef> calc 2*3 Ctrl-L         → 清屏后重画，回车得 6
+ef> ech      Ctrl-T         → ef> ehc（交换末两字符）
+ef> ps  Ctrl-A, x, Ctrl-E, y → ef> xpsy
+ef> calc 1+  Ctrl-C         → ^C 丢弃本行
+ef> Ctrl-P / Ctrl-N         → 历史回放再退回空白行
+```
+
 行内光标（`/tmp/C8.log`）：
 
 ```
@@ -163,4 +192,5 @@ Tab 显示候选时按表的定义顺序排（`ef` / `exit` / `echo`），不是
 - 引号与转义：`echo "a  b"` 会被切成两个参数；
 - 管道、重定向、`&&`；
 - Tab 只补命令名，参数位置（比如路径）没有补全；
-- 没有多行缓冲区与滚动区：命令一长就只能靠 128 字符截断。
+- 没有多行缓冲区与横向滚动区：命令一长就只能靠 128 字符截断；
+- 没有 yank 环：`Ctrl-K`/`Ctrl-U`/`Ctrl-W` 删掉的内容直接丢弃，不能 `Ctrl-Y` 粘回来。

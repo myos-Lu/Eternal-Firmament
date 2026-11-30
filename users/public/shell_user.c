@@ -196,6 +196,11 @@ static void cmd_help(int argc, char **argv) {
         write_str(kCmdDesc[i]);
         write_str("\r\n");
     }
+
+    write_str("\r\n");
+    write_str("  keys  Tab complete, Up/Down history, Ctrl-P/N history\r\n");
+    write_str("        Ctrl-A/E line ends, Ctrl-B/F move, Ctrl-K/U/W kill\r\n");
+    write_str("        Ctrl-T swap, Ctrl-L clear screen, Ctrl-C cancel line\r\n");
 }
 
 static void cmd_ef(int argc, char **argv) {
@@ -600,6 +605,31 @@ static int complete(char *cmd, int pos) {
     return pos;
 }
 
+static void hist_prev(struct shell_ctx *ctx, char *cmd, int *len, int *cur, int *hview) {
+    if (ctx->hcount == 0) return;
+    if (*hview < 0) *hview = ctx->hcount - 1;
+    else if (*hview > 0) (*hview)--;
+    *len = line_take(cmd, hist_at(ctx, *hview));
+    *cur = *len;
+    redraw(cmd, *len, *cur);
+}
+
+static void hist_next(struct shell_ctx *ctx, char *cmd, int *len, int *cur, int *hview) {
+    if (*hview < 0) return;
+    (*hview)++;
+    if (*hview >= ctx->hcount) { *hview = -1; *len = 0; cmd[0] = 0; }
+    else *len = line_take(cmd, hist_at(ctx, *hview));
+    *cur = *len;
+    redraw(cmd, *len, *cur);
+}
+
+static void del_at(char *cmd, int *len, int *cur, int at) {
+    for (int i = at; i < *len - 1; i++) cmd[i] = cmd[i + 1];
+    (*len)--;
+    cmd[*len] = 0;
+    if (*cur > *len) *cur = *len;
+}
+
 void _start(void) {
     struct shell_ctx ctx;
     ctx.hcount = 0;
@@ -625,36 +655,46 @@ void _start(void) {
                 char b = read_char();
                 if (a != '[') continue;
 
-                if (b == 'A' && ctx.hcount > 0) {
-                    if (hview < 0) hview = ctx.hcount - 1;
-                    else if (hview > 0) hview--;
-                    len = line_take(cmd, hist_at(&ctx, hview));
-                    cur = len;
-                    redraw(cmd, len, cur);
-                } else if (b == 'B' && hview >= 0) {
-                    hview++;
-                    if (hview >= ctx.hcount) { hview = -1; len = 0; cmd[0] = 0; }
-                    else len = line_take(cmd, hist_at(&ctx, hview));
-                    cur = len;
-                    redraw(cmd, len, cur);
-                } else if (b == 'D') {
-                    if (cur > 0) { cur--; write_str("\x1b[D"); }
-                } else if (b == 'C') {
-                    if (cur < len) { cur++; write_str("\x1b[C"); }
-                } else if (b == 'H') {
-                    cur = 0;
-                    redraw(cmd, len, cur);
-                } else if (b == 'F') {
-                    cur = len;
-                    redraw(cmd, len, cur);
-                } else if (b == '3') {
+                if (b == 'A') hist_prev(&ctx, cmd, &len, &cur, &hview);
+                else if (b == 'B') hist_next(&ctx, cmd, &len, &cur, &hview);
+                else if (b == 'D') { if (cur > 0) { cur--; write_str("\x1b[D"); } }
+                else if (b == 'C') { if (cur < len) { cur++; write_str("\x1b[C"); } }
+                else if (b == 'H') { cur = 0; redraw(cmd, len, cur); }
+                else if (b == 'F') { cur = len; redraw(cmd, len, cur); }
+                else if (b == '3') {
                     char tilde = read_char();
-                    if (tilde == '~' && cur < len) {
-                        for (int i = cur; i < len - 1; i++) cmd[i] = cmd[i + 1];
-                        len--;
-                        cmd[len] = 0;
-                        redraw(cmd, len, cur);
-                    }
+                    if (tilde == '~' && cur < len) { del_at(cmd, &len, &cur, cur); redraw(cmd, len, cur); }
+                }
+                continue;
+            }
+
+            if (c == 0x01) { cur = 0; redraw(cmd, len, cur); continue; }
+            if (c == 0x05) { cur = len; redraw(cmd, len, cur); continue; }
+            if (c == 0x02) { if (cur > 0) { cur--; write_str("\x1b[D"); } continue; }
+            if (c == 0x06) { if (cur < len) { cur++; write_str("\x1b[C"); } continue; }
+            if (c == 0x04) { if (cur < len) { del_at(cmd, &len, &cur, cur); redraw(cmd, len, cur); } continue; }
+            if (c == 0x0B) { len = cur; cmd[len] = 0; redraw(cmd, len, cur); continue; }
+            if (c == 0x15) { len = 0; cur = 0; cmd[0] = 0; redraw(cmd, len, cur); continue; }
+            if (c == 0x17) {
+                int at = cur;
+                while (at > 0 && cmd[at - 1] == ' ') at--;
+                while (at > 0 && cmd[at - 1] != ' ') at--;
+                while (cur > at) { del_at(cmd, &len, &cur, at); }
+                redraw(cmd, len, cur);
+                continue;
+            }
+            if (c == 0x0C) { write_str("\x1b[2J\x1b[H"); redraw(cmd, len, cur); continue; }
+            if (c == 0x03) { len = 0; cur = 0; cmd[0] = 0; write_str("^C"); redraw(cmd, len, cur); continue; }
+            if (c == 0x10) { hist_prev(&ctx, cmd, &len, &cur, &hview); continue; }
+            if (c == 0x0E) { hist_next(&ctx, cmd, &len, &cur, &hview); continue; }
+            if (c == 0x14) {
+                if (len >= 2 && cur > 0) {
+                    int j = (cur == len) ? len - 2 : cur - 1;
+                    char t = cmd[j];
+                    cmd[j] = cmd[j + 1];
+                    cmd[j + 1] = t;
+                    if (cur < len) cur++;
+                    redraw(cmd, len, cur);
                 }
                 continue;
             }
@@ -686,10 +726,7 @@ void _start(void) {
                 break;
             } else if (c == '\b' || c == 0x7F) {
                 if (cur > 0) {
-                    for (int i = cur - 1; i < len - 1; i++) cmd[i] = cmd[i + 1];
-                    len--;
-                    cur--;
-                    cmd[len] = 0;
+                    del_at(cmd, &len, &cur, cur - 1);
                     redraw(cmd, len, cur);
                 }
             } else if (c >= ' ' && len < LINE_MAX - 1) {

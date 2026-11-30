@@ -21,6 +21,7 @@ static unsigned char inb(unsigned short port) {
 }
 
 static int shift_down = 0;
+static int ctrl_down = 0;
 static int e0_prefix = 0;
 
 static char shifted(char base, char with_shift) {
@@ -105,12 +106,15 @@ void keyboard_interrupt_handler(void) {
         uint8_t base = scancode & 0x7F;
         e0_prefix = 0;
         if (base == 0x2A || base == 0x36) shift_down = 0;
+        if (base == 0x1D) ctrl_down = 0;
         return;
     }
     if (scancode == 0x2A || scancode == 0x36) { shift_down = 1; return; }
+    if (scancode == 0x1D) { ctrl_down = 1; e0_prefix = 0; return; }
 
     if (e0_prefix) {
         e0_prefix = 0;
+        if (scancode == 0x1D) { ctrl_down = 1; return; }
         if (scancode == 0x48) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('A'); }
         else if (scancode == 0x50) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('B'); }
         else if (scancode == 0x4B) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('D'); }
@@ -128,6 +132,8 @@ void keyboard_interrupt_handler(void) {
     }
     if (scancode == 0xE0 || scancode == 0xE1) return;
     char ch = scancode_to_ascii(scancode);
+    if (ctrl_down && ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 1);
+    if (ctrl_down && ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 1);
     if (ch != 0) keyboard_putchar(ch);
     if (kbd_waiter) {
         task_t *w = kbd_waiter;
