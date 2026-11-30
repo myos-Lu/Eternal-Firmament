@@ -1,0 +1,119 @@
+# 命令系统（v4）
+
+## 一、从"字符串比对"到"真命令行"
+
+v3 的 shell 只有一句 `str_eq(line, "ef -v")`，整行必须一字不差才认。v4 换成标准的
+三步：**切分 → 查表 → 带参执行**。
+
+1. `tokenize()` 按空格与制表符把输入切进 `argv[]`（`ARG_MAX = 12`），`argc` 为实际个数；
+   连续空格、行首空格都被吞掉，空行直接回到提示符。
+2. `dispatch()` 拿 `argv[0]` 逐个 `str_eq` 比较，命中即调用对应 `cmd_*`，未命中打印
+   `Unknown command: <name>`。
+3. 每个命令自己看 `argc` / `argv[i]`，参数错就自己报 usage，不再靠整串匹配。
+
+派发改用链式 `str_eq` 而不用函数指针表：函数指针数组会落进 `.data.rel.ro`，
+objcopy 出来的扁平二进制里这一节可能跑出已映射的 3 页之外，一执行就是 `#PF`。
+链式比较没有这个问题。
+
+历史命令存 `struct shell_ctx { char hist[10][128]; int hcount, hnext; }`，整块放在
+`main()` 的栈上。原因同 v2：扁平二进制里没有 `.bss`，任何静态可写变量都不存在。
+
+## 二、可输入的命令
+
+| 命令 | 语法 | 作用 |
+| --- | --- | --- |
+| `help` | `help` | 打印命令表 |
+| `\h` | `\h` | 同 `help`，单独一行 |
+| `ef` | `ef -v` | 显示系统版本；无参数或未知选项各有自己的报错 |
+| `exit` | `exit` | 退出用户态 |
+| `ps` | `ps` | 列出任务：id / 名称 / 状态 / 光柱高度与 20 格条 |
+| `mem` | `mem` | 物理页总数、已用、空闲与占用百分比 |
+| `uptime` | `uptime` | 开机以来的滴答数与秒数 |
+| `stat` | `stat` | 当前任务的光柱明细：高度、凹陷、四来源配额、保护、已运行 |
+| `sleep` | `sleep <ms>` | 按毫秒睡眠，醒来打印实际时长 |
+| `reboot` | `reboot` | 重启机器（走 8042 复位） |
+| `calc` | `calc <expr>` | 整数四则运算，支持 `+ - * / ( )` 与一元正负 |
+| `echo` | `echo <text>` | 原样打印参数，多参数以单空格拼回 |
+| `repeat` | `repeat <n> <cmd...>` | 把后面的命令重复 n 次（上限 50） |
+| `history` | `history` | 最近 10 条命令，带序号 |
+| `cpu` | `cpu` | `cpuid` 读厂商串、家族/型号/步进、关键标志 |
+| `bench` | `bench` | `rdtsc` 计时 500 万次空转，给出周期与累加和 |
+| `rand` | `rand [max]` | `rdtsc` 播种的线性同余，给 max 则取模 |
+
+`help` 屏按四组分段（基础 / 调度器 / 系统 / 工具），每条命令单独一行，
+不在同一行用逗号或斜杠并列——有人会照着把逗号一起敲进去。
+
+命令名大小写敏感：`Echo` 不是 `echo`，会走到 `Unknown command`。
+
+## 三、支撑这些命令的五个新系统调用
+
+| 号 | 名称 | 参数 | 返回 |
+| --- | --- | --- | --- |
+| 5 | `SYS_TICKS` | — | 开机滴答数 |
+| 6 | `SYS_MEMINFO` | `rdi` = 3 个 u64 的缓冲区 | 0 / 负错误码 |
+| 7 | `SYS_PS` | `rdi` 缓冲, `rsi` 容量 | 写入的任务条数 |
+| 8 | `SYS_REBOOT` | — | 不返回 |
+| 9 | `SYS_STAT` | `rdi` = `struct task_stat` | 0 / 负错误码 |
+
+`SYS_SLEEP` 的参数位置从 `rbx` 统一改成 `rdi`，与其余调用保持同一套 ABI。
+内核侧新增 `copy_out()`：先用 `user_range_ok()` 逐页校验目标区间属于用户空间
+（上限 `0x800000`），再 `memcpy`，避免用户传内核地址把数据写进内核。
+
+## 四、键盘补 Shift 与符号
+
+v3 的驱动对 `scancode & 0x80` 一律 `return`，没有 Shift 状态，斜杠 `0x35` 也没映射，
+所以 `calc` 实际打不出 `+ * / ( )`。v4 补上：
+
+- `shift_down` 状态，`0x2A` / `0x36` 按下置 1，松开（`0xAA` / `0xB6`）清 0；
+- 字母、数字、`- = / [ ] \ ; ' , .` 全部走 `shifted(base, with_shift)`；
+- 于是 Shift 组合得到 `A-Z`、`! @ # $ % ^ & * ( ) _ + ? { } | : " < >`。
+
+注意：QEMU 监视器的 `sendkey shift-8` 不会真正按住 Shift（实测出来是裸 `8`），
+验证 Shift 必须用 QMP 的 `input-send-event` 分别发按下与抬起。
+
+## 五、实测（`/tmp/C5.log`，冷启动一次跑完）
+
+```
+ef> calc 1+2*3
+7
+ef> calc (1+2)*3-4/2
+7
+ef> calc 2*(3+4
+calc: syntax error
+ef> calc 1/0
+calc: divide by zero
+ef> ps
+id  name      state     pillar
+ 0  idle      ready     |                    | 0
+ 1  ushell    running   |===============     | 15
+ef> stat
+task ushell id=1
+  height  15  (base 10, dip 0)
+  stand   resp 5 / fair 0 / sleep 0 / manual 0
+  quota   5 / 4 / 1 / 0
+  run     0 ticks
+ef> mem
+total 65230 pages, used 317, free 64913
+usage 0.4% of 260920 KiB
+ef> history
+1  calc 1/0
+2  Echo MixedCase Test
+3  repeat 3 ef -v
+4  history
+```
+
+`ps` 里 shell 的光柱是 15：基数 10 加按键回应挣来的 5 点，配额正好用满 `回应 5`。
+`stat` 的 `resp 5` 与 `quota 5` 对得上，说明快照读的就是调度器的真实账本，
+不是另抄一份。
+
+参数校验也都验过：`sleep` 无参打 usage、`sleep abc` 打 `bad value`、
+`repeat 0` 与 `repeat abc` 都打 `bad count`、`ps extra` 忽略多余参数照常执行。
+
+`reboot` 实走 8042 复位，日志里出现第二次 `Kernel started (UEFI)`，冷启动一遍完整回来。
+
+## 六、目前没有的
+
+- 引号与转义：`echo "a  b"` 会被切成两个参数；
+- 管道、重定向、`&&`；
+- Tab 补全、上下键翻历史（历史只能靠 `history` 看）；
+- 每个命令的 `help <cmd>` 详情页。

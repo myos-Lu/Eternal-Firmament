@@ -377,6 +377,36 @@ task_t *sched_get_current(void) {
     return current_task;
 }
 
+int sched_snapshot(struct task_info *out, int max) {
+    int n = 0;
+    for (int i = 0; i < MAX_TASKS && n < max; i++) {
+        task_t *t = task_table[i];
+        if (!t) continue;
+        out[n].id = (uint64_t)i;
+        out[n].state = (uint64_t)t->state;
+        out[n].pillar = (uint64_t)t->pillar_height;
+        out[n].dip = (uint64_t)t->dip_levels;
+        for (int k = 0; k < 16; k++) out[n].name[k] = 0;
+        for (int k = 0; k < 15 && t->name[k]; k++) out[n].name[k] = t->name[k];
+        n++;
+    }
+    return n;
+}
+
+void sched_task_stat(struct task_stat *out) {
+    task_t *t = current_task;
+    for (int i = 0; i < 16; i++) out->name[i] = 0;
+    if (!t) { out->id = 0; out->strength = 0; return; }
+
+    out->id = t->id;
+    out->strength = (uint64_t)t->pillar_height;
+    out->dip = (uint64_t)t->dip_levels;
+    for (int i = 0; i < UP_SRC_MAX; i++) out->standing[i] = (uint64_t)t->standing[i];
+    out->guard_left = t->guard_until > g_ticks ? t->guard_until - g_ticks : 0;
+    out->run_ticks = g_ticks - t->run_start_tick;
+    for (int k = 0; k < 15 && t->name[k]; k++) out->name[k] = t->name[k];
+}
+
 uint64_t sched_ticks(void) {
     return g_ticks;
 }

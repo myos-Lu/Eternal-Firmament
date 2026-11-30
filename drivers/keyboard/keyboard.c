@@ -20,28 +20,45 @@ static unsigned char inb(unsigned short port) {
     return val;
 }
 
+static int shift_down = 0;
+
+static char shifted(char base, char with_shift) {
+    return shift_down ? with_shift : base;
+}
+
 static char scancode_to_ascii(uint8_t scancode) {
     switch (scancode) {
-        case 0x1E: return 'a'; case 0x30: return 'b';
-        case 0x2E: return 'c'; case 0x20: return 'd';
-        case 0x12: return 'e'; case 0x21: return 'f';
-        case 0x22: return 'g'; case 0x23: return 'h';
-        case 0x17: return 'i'; case 0x24: return 'j';
-        case 0x25: return 'k'; case 0x26: return 'l';
-        case 0x32: return 'm'; case 0x31: return 'n';
-        case 0x18: return 'o'; case 0x19: return 'p';
-        case 0x10: return 'q'; case 0x13: return 'r';
-        case 0x1F: return 's'; case 0x14: return 't';
-        case 0x16: return 'u'; case 0x2F: return 'v';
-        case 0x11: return 'w'; case 0x2D: return 'x';
-        case 0x15: return 'y'; case 0x2C: return 'z';
-        case 0x0B: return '0'; case 0x02: return '1';
-        case 0x03: return '2'; case 0x04: return '3';
-        case 0x05: return '4'; case 0x06: return '5';
-        case 0x07: return '6'; case 0x08: return '7';
-        case 0x09: return '8'; case 0x0A: return '9';
-        case 0x0C: return '-';
-        case 0x2B: return '\\';
+        case 0x1E: return shifted('a', 'A'); case 0x30: return shifted('b', 'B');
+        case 0x2E: return shifted('c', 'C'); case 0x20: return shifted('d', 'D');
+        case 0x12: return shifted('e', 'E'); case 0x21: return shifted('f', 'F');
+        case 0x22: return shifted('g', 'G'); case 0x23: return shifted('h', 'H');
+        case 0x17: return shifted('i', 'I'); case 0x24: return shifted('j', 'J');
+        case 0x25: return shifted('k', 'K'); case 0x26: return shifted('l', 'L');
+        case 0x32: return shifted('m', 'M'); case 0x31: return shifted('n', 'N');
+        case 0x18: return shifted('o', 'O'); case 0x19: return shifted('p', 'P');
+        case 0x10: return shifted('q', 'Q'); case 0x13: return shifted('r', 'R');
+        case 0x1F: return shifted('s', 'S'); case 0x14: return shifted('t', 'T');
+        case 0x16: return shifted('u', 'U'); case 0x2F: return shifted('v', 'V');
+        case 0x11: return shifted('w', 'W'); case 0x2D: return shifted('x', 'X');
+        case 0x15: return shifted('y', 'Y'); case 0x2C: return shifted('z', 'Z');
+
+        case 0x0B: return shifted('0', ')'); case 0x02: return shifted('1', '!');
+        case 0x03: return shifted('2', '@'); case 0x04: return shifted('3', '#');
+        case 0x05: return shifted('4', '$'); case 0x06: return shifted('5', '%');
+        case 0x07: return shifted('6', '^'); case 0x08: return shifted('7', '&');
+        case 0x09: return shifted('8', '*'); case 0x0A: return shifted('9', '(');
+
+        case 0x0C: return shifted('-', '_');
+        case 0x0D: return shifted('=', '+');
+        case 0x35: return shifted('/', '?');
+        case 0x1B: return shifted('[', '{');
+        case 0x1A: return shifted(']', '}');
+        case 0x2B: return shifted('\\', '|');
+        case 0x27: return shifted(';', ':');
+        case 0x28: return shifted('\'', '"');
+        case 0x33: return shifted(',', '<');
+        case 0x34: return shifted('.', '>');
+
         case 0x39: return ' ';
         case 0x1C: return '\n';
         case 0x0E: return '\b';
@@ -81,7 +98,12 @@ void keyboard_set_waiter(task_t *t) {
 void keyboard_interrupt_handler(void) {
     if (!(inb(KEYBOARD_STATUS_PORT) & 1)) return;
     uint8_t scancode = inb(KEYBOARD_DATA_PORT);
-    if (scancode & 0x80) return;
+    if (scancode & 0x80) {
+        uint8_t base = scancode & 0x7F;
+        if (base == 0x2A || base == 0x36) shift_down = 0;
+        return;
+    }
+    if (scancode == 0x2A || scancode == 0x36) { shift_down = 1; return; }
     if (scancode == 0xE0 || scancode == 0xE1) return;
     char ch = scancode_to_ascii(scancode);
     if (ch != 0) keyboard_putchar(ch);

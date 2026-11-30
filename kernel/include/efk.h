@@ -45,6 +45,24 @@ void serial_write(const char *s);
 void serial_print_hex(uint64_t val);
 
 void pmm_init_uefi(void *memory_map, uint64_t map_size, uint64_t desc_size);
+struct task_info {
+    uint64_t id;
+    uint64_t state;
+    uint64_t pillar;
+    uint64_t dip;
+    char name[16];
+} __attribute__((packed));
+
+struct task_stat {
+    uint64_t id;
+    uint64_t strength;
+    uint64_t dip;
+    uint64_t standing[4];
+    uint64_t guard_left;
+    uint64_t run_ticks;
+    char name[16];
+} __attribute__((packed));
+
 void pmm_init_hardcoded(void);
 uintptr_t pmm_alloc_page(void);
 void pmm_free_page(uintptr_t phys);
@@ -56,6 +74,8 @@ void mmu_unmap_page(uint64_t virt_addr);
 void mmu_map_user(uint64_t virt_addr, uint64_t phys_addr, int writable);
 void tss_set_rsp0(uint64_t rsp);
 task_t *create_user_task(const char *name, uint64_t entry, uint64_t stack_top);
+int sched_snapshot(struct task_info *out, int max);
+void sched_task_stat(struct task_stat *out);
 void user_image_load(void);
 uint64_t mmu_virt_to_phys(uint64_t virt_addr);
 void mmu_init_page_tables(void);

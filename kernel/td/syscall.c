@@ -22,6 +22,18 @@ static int user_range_ok(uint64_t p, uint64_t len) {
     return 1;
 }
 
+static void outb_port(unsigned short port, unsigned char val) {
+    __asm__ volatile ("outb %0, %1" : : "a"(val), "Nd"(port));
+}
+
+static int user_writable(uint64_t p, uint64_t len) {
+    return user_range_ok(p, len);
+}
+
+static void copy_out(uint64_t dst, const void *src, uint64_t len) {
+    for (uint64_t i = 0; i < len; i++) ((char *)(uintptr_t)dst)[i] = ((const char *)src)[i];
+}
+
 void syscall_handler(struct regs *r) {
     switch (r->rax) {
         case SYS_WRITE: {
@@ -61,8 +73,44 @@ void syscall_handler(struct regs *r) {
             mark_interactive(sched_get_current());
             break;
         case SYS_SLEEP:
-            task_sleep(r, r->rbx);
+            task_sleep(r, r->rdi);
             break;
+        case SYS_TICKS:
+            r->rax = sched_ticks();
+            break;
+        case SYS_MEMINFO: {
+            uint64_t out[3];
+            out[0] = (uint64_t)(pmm_total_memory() / 4096);
+            out[1] = (uint64_t)(pmm_used_memory() / 4096);
+            out[2] = out[0] - out[1];
+            if (!user_writable(r->rdi, 24)) { r->rax = (uint64_t)-1; break; }
+            copy_out(r->rdi, out, 24);
+            r->rax = 0;
+            break;
+        }
+        case SYS_PS: {
+            struct task_info buf[12];
+            int wanted = (int)r->rsi;
+            if (wanted <= 0 || wanted > 12) wanted = 12;
+            int n = sched_snapshot(buf, wanted);
+            uint64_t len = (uint64_t)n * sizeof(struct task_info);
+            if (!user_writable(r->rdi, len)) { r->rax = (uint64_t)-1; break; }
+            copy_out(r->rdi, buf, len);
+            r->rax = (uint64_t)n;
+            break;
+        }
+        case SYS_REBOOT:
+            outb_port(0x64, 0xFE);
+            while (1) __asm__ volatile ("hlt");
+            break;
+        case SYS_STAT: {
+            struct task_stat st;
+            sched_task_stat(&st);
+            if (!user_writable(r->rdi, sizeof(st))) { r->rax = (uint64_t)-1; break; }
+            copy_out(r->rdi, &st, sizeof(st));
+            r->rax = 0;
+            break;
+        }
         default:
             r->rax = (uint64_t)-1;
             break;
