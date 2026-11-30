@@ -541,14 +541,17 @@ static void dispatch(struct shell_ctx *ctx, int argc, char **argv) {
     }
 }
 
-static void prompt_line(const char *line, int pos) {
+static void redraw(const char *line, int len, int cur) {
     write_str("\r");
     write_str("\x1b[K");
     write_str("ef> ");
-    char tmp[LINE_MAX];
-    for (int i = 0; i < pos; i++) tmp[i] = line[i];
-    tmp[pos] = 0;
-    write_str(tmp);
+    write_str(line);
+    int back = len - cur;
+    if (back > 0) {
+        write_str("\x1b[");
+        write_num((long)back);
+        write_str("D");
+    }
 }
 
 static const char *hist_at(struct shell_ctx *ctx, int i) {
@@ -608,7 +611,8 @@ void _start(void) {
     write_str("Eternal Firmament OS shell (ring3)\r\n");
 
     while (1) {
-        int pos = 0;
+        int len = 0;
+        int cur = 0;
         int hview = -1;
         cmd[0] = 0;
         write_str("ef> ");
@@ -620,30 +624,54 @@ void _start(void) {
                 char a = read_char();
                 char b = read_char();
                 if (a != '[') continue;
+
                 if (b == 'A' && ctx.hcount > 0) {
                     if (hview < 0) hview = ctx.hcount - 1;
                     else if (hview > 0) hview--;
-                    pos = line_take(cmd, hist_at(&ctx, hview));
-                    prompt_line(cmd, pos);
+                    len = line_take(cmd, hist_at(&ctx, hview));
+                    cur = len;
+                    redraw(cmd, len, cur);
                 } else if (b == 'B' && hview >= 0) {
                     hview++;
-                    if (hview >= ctx.hcount) { hview = -1; pos = 0; cmd[0] = 0; }
-                    else pos = line_take(cmd, hist_at(&ctx, hview));
-                    prompt_line(cmd, pos);
+                    if (hview >= ctx.hcount) { hview = -1; len = 0; cmd[0] = 0; }
+                    else len = line_take(cmd, hist_at(&ctx, hview));
+                    cur = len;
+                    redraw(cmd, len, cur);
+                } else if (b == 'D') {
+                    if (cur > 0) { cur--; write_str("\x1b[D"); }
+                } else if (b == 'C') {
+                    if (cur < len) { cur++; write_str("\x1b[C"); }
+                } else if (b == 'H') {
+                    cur = 0;
+                    redraw(cmd, len, cur);
+                } else if (b == 'F') {
+                    cur = len;
+                    redraw(cmd, len, cur);
+                } else if (b == '3') {
+                    char tilde = read_char();
+                    if (tilde == '~' && cur < len) {
+                        for (int i = cur; i < len - 1; i++) cmd[i] = cmd[i + 1];
+                        len--;
+                        cmd[len] = 0;
+                        redraw(cmd, len, cur);
+                    }
                 }
                 continue;
             }
 
             if (c == '\t') {
-                pos = complete(cmd, pos);
-                prompt_line(cmd, pos);
+                if (cur == len) {
+                    len = complete(cmd, len);
+                    cur = len;
+                    redraw(cmd, len, cur);
+                }
                 continue;
             }
 
             if (c == '\r' || c == '\n') {
                 write_str("\r\n");
-                if (pos > 0) {
-                    cmd[pos] = 0;
+                if (len > 0) {
+                    cmd[len] = 0;
 
                     int hi = ctx.hnext;
                     int k = 0;
@@ -657,13 +685,21 @@ void _start(void) {
                 }
                 break;
             } else if (c == '\b' || c == 0x7F) {
-                if (pos > 0) {
-                    pos--;
-                    write_str("\b \b");
+                if (cur > 0) {
+                    for (int i = cur - 1; i < len - 1; i++) cmd[i] = cmd[i + 1];
+                    len--;
+                    cur--;
+                    cmd[len] = 0;
+                    redraw(cmd, len, cur);
                 }
-            } else if (pos < LINE_MAX - 1) {
-                cmd[pos++] = c;
-                write_char(c);
+            } else if (c >= ' ' && len < LINE_MAX - 1) {
+                for (int i = len; i > cur; i--) cmd[i] = cmd[i - 1];
+                cmd[cur] = c;
+                len++;
+                cur++;
+                cmd[len] = 0;
+                if (cur == len) write_char(c);
+                else redraw(cmd, len, cur);
             }
         }
     }

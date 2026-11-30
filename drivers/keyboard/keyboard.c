@@ -113,6 +113,11 @@ void keyboard_interrupt_handler(void) {
         e0_prefix = 0;
         if (scancode == 0x48) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('A'); }
         else if (scancode == 0x50) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('B'); }
+        else if (scancode == 0x4B) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('D'); }
+        else if (scancode == 0x4D) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('C'); }
+        else if (scancode == 0x47) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('H'); }
+        else if (scancode == 0x4F) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('F'); }
+        else if (scancode == 0x53) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('3'); keyboard_putchar('~'); }
         else return;
         if (kbd_waiter) {
             task_t *w = kbd_waiter;
