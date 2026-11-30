@@ -23,6 +23,11 @@ typedef unsigned char u8;
 #define SYS_CHDIR     20
 #define SYS_GETCWD    21
 #define SYS_FSINFO    22
+#define SYS_RENAME    23
+#define SYS_RMDIR     24
+#define SYS_NETINFO   25
+#define SYS_PING      26
+#define SYS_ASTINFO   27
 #define SYS_READ_KEY 31
 #define SYS_EXIT     60
 
@@ -137,20 +142,22 @@ static void cpuid_(u32 leaf, u32 *a, u32 *b, u32 *c, u32 *d) {
     __asm__ volatile ("cpuid" : "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d) : "a"(leaf));
 }
 
-#define CMD_COUNT 26
+#define CMD_COUNT 31
 
 static const char kCmdName[CMD_COUNT][10] = {
     "help", "\\h", "ef", "exit",
     "ps", "mem", "uptime", "stat", "sleep", "reboot",
     "calc", "echo", "repeat", "history", "cpu", "bench", "rand",
-    "ls", "cat", "write", "mkdir", "rm", "cd", "pwd", "df", "edit"
+    "ls", "cat", "write", "mkdir", "rm", "cd", "pwd", "df", "edit", "cp", "mv",
+    "net", "ping", "ast"
 };
 
 static const char kCmdUsage[CMD_COUNT][26] = {
     "help", "\\h", "ef [option]", "exit",
     "ps", "mem", "uptime", "stat", "sleep <ms>", "reboot",
     "calc <expr>", "echo <text>", "repeat <n> <cmd>", "history", "cpu", "bench", "rand [max]",
-    "ls [path]", "cat <file>", "write [-a] <file> <text>", "mkdir <dir>", "rm <file>", "cd <dir>", "pwd", "df", "edit <file>"
+    "ls [path]", "cat <file>", "write [-a] <file> <text>", "mkdir <dir>", "rm [-r] <path>", "cd <dir>", "pwd", "df", "edit <file>",
+    "cp <src> <dst>", "mv <src> <dst>", "net", "ping <a.b.c.d>", "ast"
 };
 
 static const char kCmdDesc[CMD_COUNT][44] = {
@@ -164,14 +171,18 @@ static const char kCmdDesc[CMD_COUNT][44] = {
     "Print a pseudo random number",
     "List a directory", "Print file contents", "Write text; -a appends to the file",
     "Create a directory", "Remove a file", "Change directory", "Show current path",
-    "Show filesystem block usage", "Edit a file (^S save, ^Q quit)"
+    "Show filesystem block usage", "Edit a file (^S save, ^Q quit)",
+    "Copy a file", "Rename or move a path",
+    "Show network adapter and address", "Send an ICMP echo to an address",
+    "Show AST security layer status"
 };
 
 static const unsigned char kCmdGroup[CMD_COUNT] = {
     1, 1, 1, 1,
     2, 2, 2, 2, 2, 2,
     4, 4, 4, 4, 4, 4, 4,
-    3, 3, 3, 3, 3, 3, 3, 3, 3
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    4, 4, 4
 };
 
 static int cmd_lookup(const char *name) {
@@ -741,10 +752,223 @@ static void cmd_mkdir(int argc, char **argv) {
     if (r < 0) { write_str("mkdir: failed\r\n"); }
 }
 
+static void join_dir(const char *dir, const char *name, char *out);
+static int rm_path(const char *path, int recursive, int depth);
+
+static int rm_children(const char *path, int depth) {
+    while (1) {
+        long fd = sys3(SYS_OPEN, (long)path, 0, 0);
+        if (fd < 0) return -1;
+
+        struct fsde de[8];
+        int found = 0;
+        char nm[26];
+        long n;
+        while (!found && (n = sys3(SYS_READDIR, fd, (long)de, 8)) > 0) {
+            for (int i = 0; i < n; i++) {
+                if (de[i].inode == 0) continue;
+                int dot = de[i].name_len == 1 && de[i].name[0] == '.';
+                int dotdot = de[i].name_len == 2 && de[i].name[0] == '.' && de[i].name[1] == '.';
+                if (dot || dotdot) continue;
+                int k = 0;
+                while (k < de[i].name_len && k < 24) { nm[k] = de[i].name[k]; k++; }
+                nm[k] = 0;
+                found = 1;
+                break;
+            }
+        }
+        sys3(SYS_CLOSE, fd, 0, 0);
+        if (!found) return 0;
+
+        char child[128];
+        join_dir(path, nm, child);
+        if (rm_path(child, 1, depth + 1) < 0) return -1;
+    }
+}
+
+static int rm_path(const char *path, int recursive, int depth) {
+    if (depth > 8) { write_str("rm: too deep\r\n"); return -1; }
+
+    long fd = sys3(SYS_OPEN, (long)path, 0, 0);
+    if (fd < 0) { write_str("rm: no such file: "); write_str(path); write_str("\r\n"); return -1; }
+
+    struct fsde de[8];
+    long n = sys3(SYS_READDIR, fd, (long)de, 8);
+    int isdir = n > 0;
+    sys3(SYS_CLOSE, fd, 0, 0);
+
+    if (!isdir) {
+        long r = sys3(SYS_UNLINK, (long)path, 0, 0);
+        if (r < 0) { write_str("rm: failed: "); write_str(path); write_str("\r\n"); return -1; }
+        return 0;
+    }
+    if (!recursive) {
+        write_str("rm: ");
+        write_str(path);
+        write_str(" is a directory (use -r)\r\n");
+        return -1;
+    }
+    if (rm_children(path, depth) != 0) return -1;
+    long r = sys3(SYS_RMDIR, (long)path, 0, 0);
+    if (r < 0) { write_str("rm: cannot remove dir: "); write_str(path); write_str("\r\n"); return -1; }
+    return 0;
+}
+
 static void cmd_rm(int argc, char **argv) {
-    if (argc < 2) { write_str("usage: rm <file>\r\n"); return; }
-    long r = sys3(SYS_UNLINK, (long)argv[1], 0, 0);
-    if (r < 0) { write_str("rm: failed\r\n"); }
+    int base = 1;
+    int recursive = 0;
+    if (argc >= 2 && str_eq(argv[1], "-r")) { recursive = 1; base = 2; }
+    if (argc < base + 1) { write_str("usage: rm [-r] <path>\r\n"); return; }
+    rm_path(argv[base], recursive, 0);
+}
+
+static void cmd_cp(int argc, char **argv) {
+    if (argc < 3) { write_str("usage: cp <src> <dst>\r\n"); return; }
+
+    long sfd = sys3(SYS_OPEN, (long)argv[1], 0, 0);
+    if (sfd < 0) { write_str("cp: cannot open "); write_str(argv[1]); write_str("\r\n"); return; }
+
+    long dfd = sys3(SYS_OPEN, (long)argv[2], 1 | 2 | 4, 0);
+    if (dfd < 0) { sys3(SYS_CLOSE, sfd, 0, 0); write_str("cp: cannot create "); write_str(argv[2]); write_str("\r\n"); return; }
+
+    char buf[512];
+    long total = 0;
+    while (1) {
+        long n = sys3(SYS_READ, sfd, (long)buf, 512);
+        if (n < 0) { sys3(SYS_CLOSE, sfd, 0, 0); sys3(SYS_CLOSE, dfd, 0, 0); write_str("cp: read failed\r\n"); return; }
+        if (n == 0) break;
+        long w = sys3(SYS_WRITE_FILE, dfd, (long)buf, n);
+        if (w < 0) { sys3(SYS_CLOSE, sfd, 0, 0); sys3(SYS_CLOSE, dfd, 0, 0); write_str("cp: write failed\r\n"); return; }
+        total += n;
+    }
+    sys3(SYS_CLOSE, sfd, 0, 0);
+    sys3(SYS_CLOSE, dfd, 0, 0);
+    sys3(SYS_SYNC, 0, 0, 0);
+
+    write_str("copied ");
+    write_num(total);
+    write_str(" bytes to ");
+    write_str(argv[2]);
+    write_str("\r\n");
+}
+
+static void cmd_mv(int argc, char **argv) {
+    if (argc < 3) { write_str("usage: mv <src> <dst>\r\n"); return; }
+    long r = sys3(SYS_RENAME, (long)argv[1], (long)argv[2], 0);
+    if (r < 0) {
+        write_str("mv: failed (");
+        write_num(-r);
+        write_str(") ");
+        write_str(argv[1]);
+        write_str(" -> ");
+        write_str(argv[2]);
+        write_str("\r\n");
+        return;
+    }
+    sys3(SYS_SYNC, 0, 0, 0);
+}
+
+
+static void write_hex_byte(unsigned char v) {
+    char b[3];
+    b[0] = (char)((v >> 4) < 10 ? '0' + (v >> 4) : 'a' + ((v >> 4) - 10));
+    b[1] = (char)((v & 15) < 10 ? '0' + (v & 15) : 'a' + ((v & 15) - 10));
+    b[2] = 0;
+    write_str(b);
+}
+
+struct netinfo {
+    unsigned char mac[6];
+    unsigned char up;
+    unsigned char pad;
+    unsigned int ip;
+    unsigned int gw;
+} __attribute__((packed));
+
+static void write_ip(unsigned int ip) {
+    write_num((long)(ip & 0xFF));
+    write_str(".");
+    write_num((long)((ip >> 8) & 0xFF));
+    write_str(".");
+    write_num((long)((ip >> 16) & 0xFF));
+    write_str(".");
+    write_num((long)((ip >> 24) & 0xFF));
+}
+
+static void cmd_net(void) {
+    struct netinfo ni;
+    long r = sys3(SYS_NETINFO, (long)&ni, 0, 0);
+    if (r < 0) { write_str("net: no adapter\r\n"); return; }
+    write_str("mac  ");
+    for (int i = 0; i < 6; i++) {
+        if (i) write_str(":");
+        unsigned int b = ni.mac[i];
+        if (b < 16) write_str("0");
+        write_hex_byte(ni.mac[i]);
+    }
+    write_str("\r\nlink ");
+    write_str(ni.up ? "up" : "down");
+    write_str("\r\nip   ");
+    write_ip(ni.ip);
+    write_str("\r\ngw   ");
+    write_ip(ni.gw);
+    write_str("\r\n");
+}
+
+static unsigned int parse_ip(const char *s) {
+    unsigned int ip = 0;
+    int part = 0;
+    int val = 0;
+    int seen = 0;
+    while (*s) {
+        if (*s >= '0' && *s <= '9') {
+            val = val * 10 + (*s - '0');
+            seen = 1;
+        } else if (*s == '.') {
+            if (!seen || part > 3) return 0xFFFFFFFFu;
+            ip |= (unsigned int)val << (8 * part);
+            part++;
+            val = 0;
+            seen = 0;
+        } else {
+            return 0xFFFFFFFFu;
+        }
+        s++;
+    }
+    if (!seen || part != 3) return 0xFFFFFFFFu;
+    ip |= (unsigned int)val << 24;
+    return ip;
+}
+
+static void cmd_ping(int argc, char **argv) {
+    if (argc < 2) { write_str("usage: ping <a.b.c.d>\r\n"); return; }
+    unsigned int ip = parse_ip(argv[1]);
+    if (ip == 0xFFFFFFFFu) { write_str("ping: bad address\r\n"); return; }
+    unsigned long long cyc = 0;
+    long r = sys3(SYS_PING, (long)ip, (long)&cyc, 0);
+    write_str("ping ");
+    write_ip(ip);
+    if (r == 0) {
+        write_str(" ok  rtt ");
+        write_num((long)cyc);
+        write_str(" cycles\r\n");
+    } else {
+        write_str(" failed (");
+        write_num(-r);
+        write_str(")\r\n");
+    }
+}
+
+static void cmd_ast(void) {
+    long r = sys3(SYS_ASTINFO, 0, 0, 0);
+    if (r < 0 || !(r & 0x100)) { write_str("ast: layer not ready\r\n"); return; }
+    int suite = (int)(r & 0xFF);
+    write_str("ast  ready  suite ");
+    if (suite == 1) write_str("AES-256-GCM");
+    else if (suite == 2) write_str("CHACHA20-POLY1305");
+    else if (suite == 3) write_str("AES-128-GCM");
+    else write_str("UNKNOWN");
+    write_str("\r\nframes  12B header  v1  level guard on\r\n");
 }
 
 static void cmd_df(void) {
@@ -1110,6 +1334,11 @@ static void dispatch(struct shell_ctx *ctx, int argc, char **argv) {
     case 23: cmd_pwd(); return;
     case 24: cmd_df(); return;
     case 25: cmd_edit(argc, argv); return;
+    case 26: cmd_cp(argc, argv); return;
+    case 27: cmd_mv(argc, argv); return;
+    case 28: cmd_net(); return;
+    case 29: cmd_ping(argc, argv); return;
+    case 30: cmd_ast(); return;
     default:
         no_such_cmd("unknown command", argv[0]);
         return;
@@ -1154,9 +1383,82 @@ static int line_take(char *cmd, const char *src) {
     return n;
 }
 
+static int path_complete(char *cmd, int len, int tstart) {
+    char dpart[128];
+    char pre[26];
+    int dn = 0, pn = 0;
+    int slash = -1;
+    for (int i = tstart; i < len; i++) if (cmd[i] == '/') slash = i;
+
+    if (slash >= 0) {
+        for (int i = tstart; i <= slash; i++) dpart[dn++] = cmd[i];
+        dpart[dn] = 0;
+    } else {
+        dpart[0] = '.';
+        dpart[1] = 0;
+        dn = 1;
+    }
+    for (int i = slash + 1; i < len; i++) pre[pn++] = cmd[i];
+    pre[pn] = 0;
+
+    long fd = sys3(SYS_OPEN, (long)dpart, 0, 0);
+    if (fd < 0) return len;
+
+    struct fsde de[8];
+    char hits[8][26];
+    int dirs[8];
+    int nh = 0;
+    long n;
+    while ((n = sys3(SYS_READDIR, fd, (long)de, 8)) > 0) {
+        for (int i = 0; i < n && nh < 8; i++) {
+            if (de[i].inode == 0) continue;
+            int dot = de[i].name_len == 1 && de[i].name[0] == '.';
+            int dotdot = de[i].name_len == 2 && de[i].name[0] == '.' && de[i].name[1] == '.';
+            if (dot || dotdot) continue;
+            char nm[26];
+            int k = 0;
+            while (k < de[i].name_len && k < 24) { nm[k] = de[i].name[k]; k++; }
+            nm[k] = 0;
+            if (!starts_with(nm, pre)) continue;
+            int j = 0;
+            while (nm[j]) { hits[nh][j] = nm[j]; j++; }
+            hits[nh][j] = 0;
+            dirs[nh] = de[i].type == 2;
+            nh++;
+        }
+    }
+    sys3(SYS_CLOSE, fd, 0, 0);
+
+    if (nh == 1) {
+        int at = (slash >= 0) ? slash + 1 : tstart;
+        int nn = 0;
+        while (hits[0][nn] && at + nn < LINE_MAX - 2) { cmd[at + nn] = hits[0][nn]; nn++; }
+        at += nn;
+        if (dirs[0] && at < LINE_MAX - 2) { cmd[at++] = '/'; }
+        cmd[at] = 0;
+        return at;
+    }
+    if (nh > 1) {
+        write_str("\r\n");
+        for (int i = 0; i < nh; i++) {
+            write_str("  ");
+            write_str(hits[i]);
+            if (dirs[i]) write_str("/");
+            write_str("\r\n");
+        }
+    }
+    return len;
+}
+
 static int complete(char *cmd, int pos) {
-    for (int i = 0; i < pos; i++) if (cmd[i] == ' ') return pos;
-    if (pos == 0) return pos;
+    int tstart = pos;
+    while (tstart > 0 && cmd[tstart - 1] != ' ') tstart--;
+
+    int first = tstart == 0;
+    int has_slash = 0;
+    for (int i = tstart; i < pos; i++) if (cmd[i] == '/') has_slash = 1;
+
+    if (!first || has_slash) return path_complete(cmd, pos, tstart);
 
     char save = cmd[pos];
     cmd[pos] = 0;

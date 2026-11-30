@@ -1,6 +1,8 @@
 #include "syscall.h"
 #include "sched.h"
 #include "vfs.h"
+#include "net.h"
+#include "ast.h"
 
 extern void serial_write(const char *s);
 extern char keyboard_getchar(void);
@@ -185,6 +187,50 @@ void syscall_handler(struct regs *r) {
             char path[128];
             if (copy_str_in(r->rdi, path, (int)sizeof(path)) != 0) { r->rax = (uint64_t)-1; break; }
             r->rax = (uint64_t)vfs_unlink(sched_get_current(), path);
+            break;
+        }
+
+        case SYS_RENAME: {
+            char oldp[128], newp[128];
+            if (copy_str_in(r->rdi, oldp, (int)sizeof(oldp)) != 0 ||
+                copy_str_in(r->rsi, newp, (int)sizeof(newp)) != 0) {
+                r->rax = (uint64_t)-1;
+                break;
+            }
+            r->rax = (uint64_t)vfs_rename(sched_get_current(), oldp, newp);
+            break;
+        }
+        case SYS_RMDIR: {
+            char path[128];
+            if (copy_str_in(r->rdi, path, (int)sizeof(path)) != 0) {
+                r->rax = (uint64_t)-1;
+                break;
+            }
+            r->rax = (uint64_t)vfs_rmdir(sched_get_current(), path);
+            break;
+        }
+        case SYS_NETINFO: {
+            struct net_info ni;
+            if (!user_writable(r->rdi, sizeof(ni))) { r->rax = (uint64_t)-1; break; }
+            net_mac(ni.mac);
+            ni.up = (uint8_t)net_up();
+            ni.pad = 0;
+            ni.ip = net_ip();
+            ni.gw = net_gateway();
+            copy_out(r->rdi, &ni, sizeof(ni));
+            r->rax = 0;
+            break;
+        }
+        case SYS_PING: {
+            uint64_t cyc = 0;
+            if (r->rsi && !user_writable(r->rsi, sizeof(cyc))) { r->rax = (uint64_t)-1; break; }
+            int rc = net_ping((uint32_t)r->rdi, &cyc);
+            if (rc == 0 && r->rsi) copy_out(r->rsi, &cyc, sizeof(cyc));
+            r->rax = (uint64_t)rc;
+            break;
+        }
+        case SYS_ASTINFO: {
+            r->rax = (uint64_t)((ast_ready() ? 0x100u : 0u) | (uint32_t)(ast_last_suite() & 0xFF));
             break;
         }
         case SYS_SYNC:

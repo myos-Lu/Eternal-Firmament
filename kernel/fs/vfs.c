@@ -185,6 +185,25 @@ int vfs_read(task_t *t, int fd, void *buf, uint32_t len, uint32_t *done) {
     return 0;
 }
 
+
+int vfs_rename(task_t *t, const char *oldp, const char *newp) {
+    uint32_t od = 0, nd = 0;
+    char ol[EFS_NAME_MAX + 2], nl[EFS_NAME_MAX + 2];
+    int r = split_last(t, oldp, &od, ol);
+    if (r != 0) return r;
+    r = split_last(t, newp, &nd, nl);
+    if (r != 0) return r;
+    return efs_rename(od, ol, nd, nl);
+}
+
+int vfs_rmdir(task_t *t, const char *path) {
+    uint32_t dir = 0;
+    char leaf[EFS_NAME_MAX + 2];
+    int r = split_last(t, path, &dir, leaf);
+    if (r != 0) return r;
+    return efs_rmdir(dir, leaf);
+}
+
 int vfs_write(task_t *t, int fd, const void *buf, uint32_t len) {
     struct vfs_file *f = file_of(t, fd);
     if (!f) return -1;

@@ -48,7 +48,9 @@ users/public/    用户态 shell（ring3）、最小探针程序与构建脚本
 - **启动**：UEFI 拿内存图 → 位图分配器 → 建自己的 GDT/IDT → 4KB 恒等映射 0–4GB → 装 CR3 → 跳内核。
 - **调度器**：每个任务有一根"光柱"（`pillar_height`，基准 10、范围 0–20）。升级来源有配额桶（回应 5 / 公平 4 / 睡眠 1），用 `grant_stack` 记来源标签、LIFO 回收，`10 - dip_levels + Σstanding == height` 是硬不变量；降级只有一条路径，升级后有 100 滴答保护期。
 - **用户态**：GDT 16 项含 `0x1B/0x23/0x28(TSS)`；用户代码 0x400000 只读、栈 0x7FC000–0x800000 可写；syscall 走 `int $0x80`（`1 write` / `31 read_key` / `60 exit`）；异常按 `cs & 3` 分流，CPL3 一律杀任务。
-- **ring3 shell**：25 条命令（`help` / `ef [option]` / 文件与工具命令），行编辑、历史、Tab 补全，全部经 syscall 完成；用户程序内无静态变量（`.bss` 不在扁平二进制里）。
+- **ring3 shell**：31 条命令（`help` / `ef [option]` / 文件与工具命令），行编辑、历史、Tab 补全，全部经 syscall 完成；用户程序内无静态变量（`.bss` 不在扁平二进制里）。
+- **网络**：PCI 枚举 + RTL8139 驱动（IO BAR、DMA 收发环），ARP 与 ICMP 数据面；内核 `net_ping` 经 syscall 暴露为 `ping`，`net` 显示 MAC/IP/链路。
+- **AST 安全层**：ASTS 12 字节大端帧头（v1 / S / Lvl / R / Trace / Length）编解码、敏感级别单调守卫（只升不降）、按 CPU 负载 / RTT / 丢包率选择 AES-256-GCM、CHACHA20-POLY1305、AES-128-GCM；TLS 1.3 / eBPF / TPM / SmartNIC 不在本内核覆盖范围内（详见 `AST-NOTES.md`）。
 - **阻塞读键**：缓冲区空就登记等待者并 `task_block`，键盘中断压字符后唤醒——空闲时 CPU 约 2%。
 - **任务回收**：`DEAD` 任务保留表项，由下一次调度从别的栈上 `reap`，把 `task_t` 与 4KB 内核栈两页还给 PMM，槽位随之复用（40 轮压测内存零增长）。
 
@@ -66,4 +68,4 @@ GNU Affero General Public License v3.0（AGPL-3.0），全文见 [LICENSE](LICEN
 
 ## 未做
 
-独立地址空间（每任务 PML4 + 切 CR3）、fd 抽象、文件系统、图形、网络。
+独立地址空间（每任务 PML4 + 切 CR3）、fd 抽象、图形、TLS 1.3 握手栈。

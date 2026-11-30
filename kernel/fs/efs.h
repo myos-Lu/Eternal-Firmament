@@ -86,6 +86,8 @@ int efs_ino_write(uint32_t ino, const struct efs_inode *in);
 int efs_lookup(uint32_t dir, const char *name, uint32_t *out, uint8_t *type);
 int efs_create(uint32_t dir, const char *name, uint8_t type, uint32_t *out);
 int efs_remove(uint32_t dir, const char *name);
+int efs_rename(uint32_t sdir, const char *sname, uint32_t ddir, const char *dname);
+int efs_rmdir(uint32_t dir, const char *name);
 
 int efs_read(uint32_t ino, uint32_t off, void *buf, uint32_t len, uint32_t *done);
 int efs_write(uint32_t ino, uint32_t off, const void *buf, uint32_t len);

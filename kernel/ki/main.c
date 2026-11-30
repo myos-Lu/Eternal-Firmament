@@ -3,6 +3,8 @@
 #include "sched.h"
 #include "boot_info.h"
 #include "vfs.h"
+#include "net.h"
+#include "ast.h"
 
 typedef unsigned short wchar_t;
 
@@ -113,6 +115,16 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
         serial_write("EF-FS: mount failed\r\n");
     else
         serial_write("EF-FS: ready\r\n");
+
+    ast_init();
+
+    if (net_init() == 0) {
+        uint64_t cyc = 0;
+        if (net_ping(net_gateway(), &cyc) == 0)
+            serial_write("NET: gateway ping ok\r\n");
+        else
+            serial_write("NET: gateway ping failed\r\n");
+    }
 
     extern uint64_t user_entry_point(void);
     extern uint64_t user_stack_top(void);

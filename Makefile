@@ -13,15 +13,17 @@ USER_PUBLIC   = users/public
 KEYBOARD_DIR  = drivers/keyboard
 DISK_DIR      = drivers/disk
 FS_DIR        = kernel/fs
+NET_DIR       = drivers/net
+AST_DIR       = kernel/ast
 
-CFLAGS   = -nostdlib -ffreestanding -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -fno-stack-protector -fno-pic -fno-pie -O0 -g -Wall -I$(KERNEL_INC) -I$(TD_DIR) -I$(MM_PMM_DIR) -I$(MM_PAGING_DIR) -I$(KEYBOARD_DIR) -I$(DISK_DIR) -I$(FS_DIR)
+CFLAGS   = -nostdlib -ffreestanding -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -fno-stack-protector -fno-pic -fno-pie -O0 -g -Wall -I$(KERNEL_INC) -I$(TD_DIR) -I$(MM_PMM_DIR) -I$(MM_PAGING_DIR) -I$(KEYBOARD_DIR) -I$(DISK_DIR) -I$(FS_DIR) -I$(NET_DIR) -I$(AST_DIR)
 CFLAGS_W = $(CFLAGS) -fshort-wchar
 
 BOOTLOADER = bootloader.efi
 KERNEL     = kernel.elf
 IMAGE      = disk.img
 
-KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o ata.o efs.o vfs.o user_image.o user_blob.o
+KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o ata.o efs.o vfs.o net.o ast.o user_image.o user_blob.o
 
 .PHONY: all clean run
 
@@ -68,6 +70,12 @@ ata.o: $(DISK_DIR)/ata.c
 
 efs.o: $(FS_DIR)/efs.c
 	$(CC) $(CFLAGS) -c $< -o $@
+
+ast.o: $(AST_DIR)/ast.c $(AST_DIR)/ast.h
+	$(CC) $(CFLAGS) -c -o ast.o $(AST_DIR)/ast.c
+
+net.o: $(NET_DIR)/net.c $(NET_DIR)/net.h
+	$(CC) $(CFLAGS) -c -o net.o $(NET_DIR)/net.c
 
 vfs.o: $(FS_DIR)/vfs.c
 	$(CC) $(CFLAGS) -c $< -o $@

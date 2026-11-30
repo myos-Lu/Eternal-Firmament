@@ -22,6 +22,8 @@ int vfs_readdir(task_t *t, int fd, struct efs_dirent *out, int max);
 int vfs_stat_path(task_t *t, const char *path, struct efs_stat *st);
 int vfs_mkdir(task_t *t, const char *path);
 int vfs_unlink(task_t *t, const char *path);
+int vfs_rename(task_t *t, const char *oldp, const char *newp);
+int vfs_rmdir(task_t *t, const char *path);
 int vfs_chdir(task_t *t, const char *path);
 int vfs_getcwd(task_t *t, char *buf, int len);
 int vfs_sync(void);

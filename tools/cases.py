@@ -31,3 +31,51 @@ CASES = [
         "assert": ["hello\nworld", "edit: saved t.txt"],
     },
 ]
+
+CASES.append({
+    "name": "copy-move",
+    "script": [
+        ("write a.txt 0123456789", 1.0),
+        ("cp a.txt b.txt", 1.2),
+        ("cat b.txt", 1.0),
+        ("mv b.txt c.txt", 1.2),
+        ("cat c.txt", 1.0),
+        ("mkdir d1", 0.8),
+        ("mkdir d1/d2", 0.8),
+        ("write d1/d2/e.txt nested", 1.0),
+        ("rm d1", 0.8),
+        ("cp d1/d2/e.txt f.txt", 1.2),
+        ("cat f.txt", 1.0),
+        ("rm -r d1", 1.4),
+        ("ls", 1.2),
+        ("df", 1.0),
+    ],
+    "assert": ["0123456789", "rm: d1 is a directory (use -r)",
+               "copied 7 bytes to f.txt", "nested"],
+})
+
+CASES.append({
+    "name": "tab-path",
+    "script": [
+        ("write xy.txt hello", 1.0),
+        {"send": "cat x", "wait": 0.5},
+        {"send": "\t", "wait": 0.6},
+        {"send": "\r", "wait": 1.2},
+    ],
+    "assert": ["wrote 6 bytes", "hello"],
+})
+
+CASES.append({
+    "name": "net",
+    "extra": ["-netdev", "user,id=n0", "-device", "rtl8139,netdev=n0"],
+    "script": [("net", 1.2), ("ping 10.0.2.2", 2.5)],
+    "assert": ["gateway ping ok", "rtl8139 up", "link up", "ping 10.0.2.2 ok"],
+})
+
+CASES.append({
+    "name": "ast",
+    "extra": ["-netdev", "user,id=n0", "-device", "rtl8139,netdev=n0"],
+    "script": [("ast", 1.2), ("ping 10.0.2.2", 2.5)],
+    "assert": ["ASTS: codec ok", "ASTS: level guard ok", "ASTS: suite select ok",
+               "ast  ready  suite AES-256-GCM"],
+})

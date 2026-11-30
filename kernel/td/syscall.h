@@ -25,6 +25,19 @@
 #define SYS_CHDIR             20
 #define SYS_GETCWD            21
 #define SYS_FSINFO            22
+#define SYS_RENAME            23
+#define SYS_RMDIR             24
+#define SYS_NETINFO           25
+#define SYS_PING              26
+#define SYS_ASTINFO           27
+
+struct net_info {
+    uint8_t mac[6];
+    uint8_t up;
+    uint8_t pad;
+    uint32_t ip;
+    uint32_t gw;
+};
 #define SYS_READ_KEY          31
 #define SYS_EXIT              60
 

@@ -498,6 +498,70 @@ int efs_create(uint32_t dir, const char *name, uint8_t type, uint32_t *out) {
     return r;
 }
 
+
+int efs_rename(uint32_t sdir, const char *sname, uint32_t ddir, const char *dname) {
+    unsigned long f = irq_save();
+    uint32_t ino = 0;
+    uint8_t type = 0;
+    int r = dir_lookup_i(sdir, sname, &ino, &type);
+    if (r != 0) { irq_restore(f); return r; }
+
+    uint32_t ex = 0;
+    if (dir_lookup_i(ddir, dname, &ex, NULL) == 0) { irq_restore(f); return E_EXIST; }
+
+    r = dir_add_i(ddir, dname, ino, type);
+    if (r != 0) { irq_restore(f); return r; }
+
+    uint32_t got = 0;
+    r = dir_remove_i(sdir, sname, &got);
+    if (r != 0) { irq_restore(f); return r; }
+
+    if (type == EFS_MODE_DIR && sdir != ddir) {
+        dir_remove_i(ino, "..", &got);
+        dir_add_i(ino, "..", ddir, EFS_MODE_DIR);
+    }
+    irq_restore(f);
+    return 0;
+}
+
+int efs_rmdir(uint32_t dir, const char *name) {
+    unsigned long f = irq_save();
+    uint32_t ino = 0;
+    uint8_t type = 0;
+    int r = dir_lookup_i(dir, name, &ino, &type);
+    if (r != 0) { irq_restore(f); return r; }
+    if (type != EFS_MODE_DIR) { irq_restore(f); return E_INVAL; }
+
+    struct efs_inode in;
+    if (efs_ino_read(ino, &in) != 0) { irq_restore(f); return E_IO; }
+
+    uint32_t off = 0;
+    while (off < in.size) {
+        struct efs_dirent de;
+        uint32_t n = 0;
+        if (read_raw(ino, off, &de, sizeof(de), &n) != 0 || n != sizeof(de)) {
+            irq_restore(f);
+            return E_IO;
+        }
+        if (de.inode != 0) {
+            int dot1 = de.name_len == 1 && de.name[0] == '.';
+            int dot2 = de.name_len == 2 && de.name[0] == '.' && de.name[1] == '.';
+            if (!dot1 && !dot2) { irq_restore(f); return E_INVAL; }
+        }
+        off += sizeof(de);
+    }
+
+    uint32_t got = 0;
+    r = dir_remove_i(dir, name, &got);
+    if (r != 0) { irq_restore(f); return r; }
+
+    inode_wipe(&in);
+    efs_ino_write(ino, &in);
+    free_inode(ino);
+    irq_restore(f);
+    return 0;
+}
+
 int efs_remove(uint32_t dir, const char *name) {
     unsigned long f = irq_save();
     uint32_t ino = 0;
