@@ -200,6 +200,7 @@ static void reap_dead_tasks(void) {
         if (t->is_idle) continue;
 
         uintptr_t stack_base = (uintptr_t)t->stack - KSTACK_SIZE;
+        if (t->is_user) user_image_unload();
         task_table[i] = NULL;
         pmm_free_page(stack_base);
         pmm_free_page((uintptr_t)t);

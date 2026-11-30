@@ -16,10 +16,16 @@ typedef unsigned int u32;
 #define HIST_MAX   10
 #define PS_MAX     12
 
+#define KILL_MAX 6
+#define KILL_MAX_LEN 64
+
 struct shell_ctx {
     char hist[HIST_MAX][LINE_MAX];
     int hcount;
     int hnext;
+    char kills[KILL_MAX][KILL_MAX_LEN];
+    int kcount;
+    int knext;
 };
 
 struct ti {
@@ -201,6 +207,7 @@ static void cmd_help(int argc, char **argv) {
     write_str("  keys  Tab complete, Up/Down history, Ctrl-P/N history\r\n");
     write_str("        Ctrl-A/E line ends, Ctrl-B/F move, Ctrl-K/U/W kill\r\n");
     write_str("        Ctrl-T swap, Ctrl-L clear screen, Ctrl-C cancel line\r\n");
+    write_str("        Ctrl-K/U/W kill, Ctrl-Y yank (repeat to cycle)\r\n");
 }
 
 static void cmd_ef(int argc, char **argv) {
@@ -623,6 +630,23 @@ static void hist_next(struct shell_ctx *ctx, char *cmd, int *len, int *cur, int 
     redraw(cmd, *len, *cur);
 }
 
+static void kill_push(struct shell_ctx *ctx, const char *text) {
+    if (!text || !text[0]) return;
+    char *dst = ctx->kills[ctx->knext];
+    int n = 0;
+    while (text[n] && n < KILL_MAX_LEN - 1) { dst[n] = text[n]; n++; }
+    dst[n] = 0;
+    ctx->knext = (ctx->knext + 1) % KILL_MAX;
+    if (ctx->kcount < KILL_MAX) ctx->kcount++;
+}
+
+static const char *kill_top(struct shell_ctx *ctx, int back) {
+    if (ctx->kcount == 0) return 0;
+    int idx = ctx->knext - 1 - back;
+    while (idx < 0) idx += KILL_MAX;
+    return ctx->kills[idx % KILL_MAX];
+}
+
 static void del_at(char *cmd, int *len, int *cur, int at) {
     for (int i = at; i < *len - 1; i++) cmd[i] = cmd[i + 1];
     (*len)--;
@@ -634,6 +658,8 @@ void _start(void) {
     struct shell_ctx ctx;
     ctx.hcount = 0;
     ctx.hnext = 0;
+    ctx.kcount = 0;
+    ctx.knext = 0;
 
     char cmd[LINE_MAX];
     char *argv[ARG_MAX];
@@ -644,11 +670,17 @@ void _start(void) {
         int len = 0;
         int cur = 0;
         int hview = -1;
+        int last_yank = 0;
+        int yank_pos = 0;
+        int yank_start = 0;
+        int yank_len = 0;
+        char kbuf[LINE_MAX];
         cmd[0] = 0;
         write_str("ef> ");
 
         while (1) {
             char c = read_char();
+            if (c != 0x19) last_yank = 0;
 
             if (c == 0x1B) {
                 char a = read_char();
@@ -673,14 +705,64 @@ void _start(void) {
             if (c == 0x02) { if (cur > 0) { cur--; write_str("\x1b[D"); } continue; }
             if (c == 0x06) { if (cur < len) { cur++; write_str("\x1b[C"); } continue; }
             if (c == 0x04) { if (cur < len) { del_at(cmd, &len, &cur, cur); redraw(cmd, len, cur); } continue; }
-            if (c == 0x0B) { len = cur; cmd[len] = 0; redraw(cmd, len, cur); continue; }
-            if (c == 0x15) { len = 0; cur = 0; cmd[0] = 0; redraw(cmd, len, cur); continue; }
+            if (c == 0x0B) {
+                int n = 0;
+                while (cur + n < len && n < LINE_MAX - 1) { kbuf[n] = cmd[cur + n]; n++; }
+                kbuf[n] = 0;
+                kill_push(&ctx, kbuf);
+                len = cur;
+                cmd[len] = 0;
+                redraw(cmd, len, cur);
+                continue;
+            }
+            if (c == 0x15) {
+                int n = 0;
+                while (n < len && n < LINE_MAX - 1) { kbuf[n] = cmd[n]; n++; }
+                kbuf[n] = 0;
+                kill_push(&ctx, kbuf);
+                len = 0;
+                cur = 0;
+                cmd[0] = 0;
+                redraw(cmd, len, cur);
+                continue;
+            }
             if (c == 0x17) {
                 int at = cur;
                 while (at > 0 && cmd[at - 1] == ' ') at--;
                 while (at > 0 && cmd[at - 1] != ' ') at--;
+                int n = 0;
+                while (at + n < cur && n < LINE_MAX - 1) { kbuf[n] = cmd[at + n]; n++; }
+                kbuf[n] = 0;
+                kill_push(&ctx, kbuf);
                 while (cur > at) { del_at(cmd, &len, &cur, at); }
                 redraw(cmd, len, cur);
+                continue;
+            }
+            if (c == 0x19) {
+                const char *k;
+                if (last_yank) {
+                    for (int i = 0; i < yank_len; i++) del_at(cmd, &len, &cur, yank_start);
+                    yank_pos++;
+                    k = kill_top(&ctx, yank_pos);
+                    if (!k) { yank_pos = 0; k = kill_top(&ctx, 0); }
+                } else {
+                    yank_pos = 0;
+                    k = kill_top(&ctx, 0);
+                }
+                if (k && k[0]) {
+                    yank_start = cur;
+                    yank_len = 0;
+                    while (k[yank_len] && len < LINE_MAX - 1) {
+                        for (int i = len; i > cur; i--) cmd[i] = cmd[i - 1];
+                        cmd[cur] = k[yank_len];
+                        len++;
+                        cur++;
+                        yank_len++;
+                    }
+                    cmd[len] = 0;
+                    redraw(cmd, len, cur);
+                    last_yank = 1;
+                }
                 continue;
             }
             if (c == 0x0C) { write_str("\x1b[2J\x1b[H"); redraw(cmd, len, cur); continue; }

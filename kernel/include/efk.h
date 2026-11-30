@@ -77,6 +77,7 @@ task_t *create_user_task(const char *name, uint64_t entry, uint64_t stack_top);
 int sched_snapshot(struct task_info *out, int max);
 void sched_task_stat(struct task_stat *out);
 void user_image_load(void);
+void user_image_unload(void);
 uint64_t mmu_virt_to_phys(uint64_t virt_addr);
 void mmu_init_page_tables(void);
 void mmu_invalidate_page(uint64_t virt_addr);
