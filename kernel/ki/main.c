@@ -7,6 +7,8 @@
 #include "ast.h"
 #include "ahci.h"
 #include "fb.h"
+#include "wm.h"
+#include "mouse.h"
 
 typedef unsigned short wchar_t;
 
@@ -22,6 +24,70 @@ static unsigned char inb(unsigned short port) {
     return val;
 }
 
+static void fmt_num(char *out, unsigned long v) {
+    char tmp[24];
+    int n = 0;
+    if (v == 0) tmp[n++] = '0';
+    while (v) { tmp[n++] = (char)('0' + (v % 10)); v /= 10; }
+    int k = 0;
+    while (n > 0) out[k++] = tmp[--n];
+    out[k] = 0;
+}
+
+static void fmt_num2(char *out, unsigned long v) {
+    char tmp[24];
+    int n = 0;
+    if (v == 0) tmp[n++] = '0';
+    while (v) { tmp[n++] = (char)('0' + (v % 10)); v /= 10; }
+    int k = 0;
+    while (n > 0) out[k++] = tmp[--n];
+    out[k] = 0;
+}
+
+static void draw_sysmon(int x, int y, int w, int h, void *arg) {
+    (void)arg;
+    fb_rect(x, y, w, h, 0x0E1A26);
+
+    char b[80];
+    char num[24];
+    int line = 0;
+    const int lh = 20;
+
+    fmt_num(num, (unsigned long)sched_ticks());
+    int k = 0;
+    const char *p = "ticks  ";
+    while (*p) b[k++] = *p++;
+    for (int i = 0; num[i]; i++) b[k++] = num[i];
+    b[k] = 0;
+    fb_text(x + 10, y + 32 + line++ * lh, b, 0xB9D6EA, 1);
+
+    fmt_num(num, (unsigned long)mouse_x());
+    k = 0; p = "mouse  ";
+    while (*p) b[k++] = *p++;
+    for (int i = 0; num[i]; i++) b[k++] = num[i];
+    b[k++] = ',';
+    fmt_num(num, (unsigned long)mouse_y());
+    for (int i = 0; num[i]; i++) b[k++] = num[i];
+    b[k] = 0;
+    fb_text(x + 10, y + 32 + line++ * lh, b, 0xB9D6EA, 1);
+
+    if (net_up()) {
+        fb_text(x + 10, y + 32 + line++ * lh, "net    up 10.0.2.15", 0x7CF2B0, 1);
+    } else {
+        fb_text(x + 10, y + 32 + line++ * lh, "net    offline", 0x8FA6B8, 1);
+    }
+
+    int suite = ast_last_suite();
+    const char *sn = suite == 1 ? "AES-256-GCM" : suite == 2 ? "CHACHA20" : suite == 3 ? "AES-128-GCM" : "unknown";
+    k = 0; p = "ast    ";
+    while (*p) b[k++] = *p++;
+    while (*sn) b[k++] = *sn++;
+    b[k] = 0;
+    fb_text(x + 10, y + 32 + line++ * lh, b, 0xF6D58A, 1);
+
+    fb_text(x + 10, y + 32 + line * lh, "drag the title bar", 0x7F9AB2, 1);
+}
+
 static void serial_putc(char c) {
     while ((inb(COM1 + 5) & 0x20) == 0);
     outb(COM1, c);
@@ -33,6 +99,10 @@ void serial_write(const char *s) {
         if (fb_ready()) term_putc(*s);
         s++;
     }
+}
+
+int serial_rx_pending(void) {
+    return (inb(COM1 + 5) & 0x01) != 0;
 }
 
 void serial_print_hex(uint64_t val) {
@@ -113,6 +183,12 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
 
     if (fb_init(info) == 0) {
         term_init();
+        wm_init();
+        int fw = fb_width(), fh = fb_height();
+        int tw = fw - 16, th = fh - 70;
+        term_set_size((tw - 6) / 8, (th - 30) / 16, 0xCFE8FF, 0x0B1220);
+        wm_create_cb("shell", 8, 36, tw, th, WM_KIND_TERM, 0, 0);
+        wm_create_cb("SYSTEM", fw - 288, 60, 280, 168, WM_KIND_BLANK, draw_sysmon, 0);
         serial_write("FB: graphics ready\r\n");
     } else {
         serial_write("FB: no framebuffer\r\n");
@@ -123,6 +199,8 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
     pic_init();
     pit_init();
     keyboard_init();
+    mouse_init();
+    mouse_set_bounds(fb_width(), fb_height());
     serial_write("PIT, scheduler and keyboard initialized.\r\n");
 
     if (ahci_init() == 0) {

@@ -227,34 +227,50 @@ void fb_blit_surface(int dx, int dy, struct fb_surface *surf) {
 }
 
 
-static struct fb_surface g_term;
+#define TERM_MAX_COLS 160
+#define TERM_MAX_ROWS 60
+
+static unsigned char tcell[TERM_MAX_ROWS][TERM_MAX_COLS];
 static int g_term_cols;
 static int g_term_rows;
 static int g_cx;
 static int g_cy;
 static int g_esc;
+static int t_dirty;
 static uint32_t g_fg = 0xCFE8FF;
 static uint32_t g_bg = 0x0B1220;
 
-struct fb_surface *term_surface(void) { return &g_term; }
 int term_cols(void) { return g_term_cols; }
 int term_rows(void) { return g_term_rows; }
+int term_dirty(void) { return t_dirty; }
+void term_clear_dirty(void) { t_dirty = 0; }
+
+void term_set_size(int cols, int rows, uint32_t fg, uint32_t bg) {
+    if (cols > TERM_MAX_COLS) cols = TERM_MAX_COLS;
+    if (rows > TERM_MAX_ROWS) rows = TERM_MAX_ROWS;
+    if (cols < 1 || rows < 1) return;
+    g_term_cols = cols;
+    g_term_rows = rows;
+    g_fg = fg;
+    g_bg = bg;
+    g_cx = 0;
+    g_cy = 0;
+    for (int y = 0; y < TERM_MAX_ROWS; y++)
+        for (int x = 0; x < TERM_MAX_COLS; x++) tcell[y][x] = 0;
+    t_dirty = 1;
+}
 
 void term_init(void) {
     int w = g_w / 8;
     int h = g_h / 16;
-    if (w > 160) w = 160;
-    if (h > 60) h = 60;
-    g_term.pix = g_pix;
-    g_term.w = w * 8;
-    g_term.h = h * 16;
-    g_term.pitch = g_pitch;
-    g_term_cols = w;
-    g_term_rows = h;
-    g_cx = 0;
-    g_cy = 0;
-    g_esc = 0;
-    fb_clear_surf(&g_term, g_bg);
+    int cols = w - 4;
+    int rows = h - 5;
+    if (cols > TERM_MAX_COLS) cols = TERM_MAX_COLS;
+    if (rows > TERM_MAX_ROWS) rows = TERM_MAX_ROWS;
+    if (cols < 20) cols = 20;
+    if (rows < 10) rows = 10;
+    term_set_size(cols, rows, 0xCFE8FF, 0x0B1220);
+    fb_clear(g_bg);
 }
 
 static void term_newline(void) {
@@ -263,12 +279,9 @@ static void term_newline(void) {
 }
 
 static void term_scroll(void) {
-    for (int y = 1; y < g_term_rows; y++) {
-        uint32_t *src = g_term.pix + y * 8 * g_term.pitch;
-        uint32_t *dst = g_term.pix + (y - 1) * 8 * g_term.pitch;
-        for (int i = 0; i < g_term.w; i++) dst[i] = src[i];
-    }
-    fb_rect_surf(&g_term, 0, (g_term_rows - 1) * 16, g_term.w, 16, g_bg);
+    for (int y = 1; y < g_term_rows; y++)
+        for (int x = 0; x < g_term_cols; x++) tcell[y - 1][x] = tcell[y][x];
+    for (int x = 0; x < g_term_cols; x++) tcell[g_term_rows - 1][x] = 0;
 }
 
 void term_putc(char c) {
@@ -279,21 +292,43 @@ void term_putc(char c) {
     }
     if (c == 0x1B) { g_esc = 1; return; }
     if (c == '\n') { term_newline(); }
-    else if (c == '\r') { g_cx = 0; }
+    else if (c == '\r') { g_cx = 0; return; }
     else if (c == '\b') { if (g_cx > 0) g_cx--; }
     else if (c >= 0x20 && c <= 0x7E) {
         if (g_cx >= g_term_cols) term_newline();
         if (g_cy >= g_term_rows) term_scroll();
-        int px = g_cx * 8;
-        int py = g_cy * 16;
-        for (int gy = 0; gy < 16; gy++) {
-            unsigned char bits = font8x16[c - 0x20][gy];
-            for (int gx = 0; gx < 8; gx++)
-                g_term.pix[(py + gy) * g_term.pitch + px + gx] = map_color((bits & (0x80 >> gx)) ? g_fg : g_bg);
-        }
+        tcell[g_cy][g_cx] = (unsigned char)c;
         g_cx++;
     }
     if (g_cy >= g_term_rows) term_scroll();
+    t_dirty = 1;
+}
+
+static void fb_put_m(int x, int y, uint32_t rgb) {
+    if (!g_ready || x < 0 || y < 0 || x >= g_w || y >= g_h) return;
+    g_pix[y * g_pitch + x] = map_color(rgb);
+}
+
+void term_render(int x, int y, int cols, int rows) {
+    if (!g_ready) return;
+    if (cols > g_term_cols) cols = g_term_cols;
+    if (rows > g_term_rows) rows = g_term_rows;
+    fb_rect(x, y, cols * 8, rows * 16, g_bg);
+    for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < cols; c++) {
+            unsigned char ch = tcell[r][c];
+            if (ch < 0x20 || ch > 0x7E) continue;
+            const unsigned char *glyph = font8x16[ch - 0x20];
+            int px = x + c * 8;
+            int py = y + r * 16;
+            for (int gy = 0; gy < 16; gy++) {
+                unsigned char bits = glyph[gy];
+                if (!bits) continue;
+                for (int gx = 0; gx < 8; gx++)
+                    if (bits & (0x80 >> gx)) fb_put_m(px + gx, py + gy, g_fg);
+            }
+        }
+    }
 }
 
 void term_puts(const char *s) { while (*s) term_putc(*s++); }

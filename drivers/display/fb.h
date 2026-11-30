@@ -28,6 +28,12 @@ void fb_clear_surf(struct fb_surface *s, uint32_t rgb);
 void fb_blit_surface(int dx, int dy, struct fb_surface *s);
 
 void term_init(void);
+void term_set_size(int cols, int rows, uint32_t fg, uint32_t bg);
+int term_cols(void);
+int term_rows(void);
+int term_dirty(void);
+void term_clear_dirty(void);
+void term_render(int x, int y, int cols, int rows);
 void term_putc(char c);
 void term_puts(const char *s);
 int term_cols(void);

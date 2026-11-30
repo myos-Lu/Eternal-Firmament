@@ -1,5 +1,9 @@
 #include "wm.h"
 #include "mouse.h"
+#include "../../drivers/net/net.h"
+
+extern void serial_write(const char *s);
+extern void serial_print_hex(uint64_t v);
 
 struct wm_window {
     int used;
@@ -9,31 +13,30 @@ struct wm_window {
     int dragging;
     int drag_dx, drag_dy;
     const char *title;
-    uint32_t *buf;
-    uint32_t bg;
+    int kind;
+    void (*draw)(int x, int y, int w, int h, void *arg);
+    void *arg;
 };
 
 static struct wm_window wins[WM_MAX_WINDOWS];
 static int win_count;
 static int focus_id;
 static int dirty = 1;
-static uint32_t *status_buf;
-static int status_w, status_h;
-static char status_text[8][40];
-static int status_lines;
-static int last_mx = -1, last_my = -1, last_btn;
+static int in_render;
+static int last_mx = -1, last_my = -1;
 
 static int inside(int x, int y, int w, int h, int px, int py) {
     return px >= x && py >= y && px < x + w && py < y + h;
 }
 
 void wm_init(void) {
-    for (int i = 0; i < WM_MAX_WINDOWS; i++) wins[i].used = 0;
     win_count = 0;
     focus_id = -1;
+    dirty = 1;
 }
 
-int wm_create(const char *title, int x, int y, int w, int h, uint32_t *buf, uint32_t bg) {
+int wm_create_cb(const char *title, int x, int y, int w, int h, int kind,
+                 void (*draw)(int, int, int, int, void *), void *arg) {
     if (win_count >= WM_MAX_WINDOWS) return -1;
     struct wm_window *n = &wins[win_count];
     n->used = 1;
@@ -42,34 +45,13 @@ int wm_create(const char *title, int x, int y, int w, int h, uint32_t *buf, uint
     n->visible = 1;
     n->dragging = 0;
     n->title = title;
-    n->buf = buf;
-    n->bg = bg;
+    n->kind = kind;
+    n->draw = draw;
+    n->arg = arg;
     focus_id = win_count;
     win_count++;
     dirty = 1;
     return win_count - 1;
-}
-
-struct fb_surface *wm_surface(int id) {
-    static struct fb_surface out;
-    if (id < 0 || id >= win_count) return 0;
-    out.pix = wins[id].buf;
-    out.w = wins[id].w;
-    out.h = wins[id].h;
-    out.pitch = wins[id].w;
-    return &out;
-}
-
-void wm_status_set(const char **lines, int count) {
-    if (count > 8) count = 8;
-    status_lines = count;
-    for (int i = 0; i < count; i++) {
-        const char *s = lines[i];
-        int j = 0;
-        while (s[j] && j < 39) { status_text[i][j] = s[j]; j++; }
-        status_text[i][j] = 0;
-    }
-    dirty = 1;
 }
 
 void wm_invalidate(void) { dirty = 1; }
@@ -78,54 +60,39 @@ int wm_focus(void) { return focus_id; }
 static void draw_desktop(void) {
     int h = fb_height();
     int w = fb_width();
-    for (int y = 0; y < h; y++) {
-        uint32_t c = 0x0A1522;
-        int t = y * 255 / (h ? h : 1);
-        uint32_t r = (uint32_t)(8 + (t * 14) / 255);
-        uint32_t g = (uint32_t)(18 + (t * 26) / 255);
-        uint32_t b = (uint32_t)(32 + (t * 40) / 255);
-        c = (r << 16) | (g << 8) | b;
-        fb_rect(0, y, w, 1, c);
+    fb_rect(0, 0, w, h, 0x0A1522);
+    fb_rect(0, 0, w, 32, 0x14293C);
+    fb_text(12, 9, "Eternal Firmament OS", 0xDCEFFF, 1);
+    fb_rect(w - 190, 0, 190, 32, 0x102333);
+    if (net_up()) {
+        fb_text(w - 182, 9, "net 10.0.2.15", 0x7CF2B0, 1);
+    } else {
+        fb_text(w - 182, 9, "net offline", 0x8FA6B8, 1);
     }
-    for (int i = 0; i < 90; i++) {
-        int sx = (i * 137 + 41) % w;
-        int sy = (i * 89 + 17) % h;
-        fb_pixel(sx, sy, (i % 5 == 0) ? 0x8FB8D8 : 0x3C5670);
-    }
-    fb_text(16, h - 26, "Eternal Firmament OS  ring3 shell on serial  |  drag title bars", 0x6C8CA8, 1);
+    fb_rect(0, h - 26, w, 26, 0x101E2C);
+    fb_text(12, h - 19, "drag title bars  |  keyboard goes to ring3 shell", 0x6C8CA8, 1);
 }
 
-static void draw_status_content(void) {
-    struct fb_surface *s = wm_surface(1);
-    if (!s) return;
-    fb_clear_surf(s, 0x0E1A26);
-    fb_rect_surf(s, 0, 0, s->w, 22, 0x16324A);
-    fb_text_surf(s, 8, 3, "SYSTEM", 0xE8F4FF, 1);
-    for (int i = 0; i < status_lines; i++)
-        fb_text_surf(s, 10, 34 + i * 18, status_text[i], 0xB9D6EA, 1);
+static void draw_terminal(struct wm_window *w) {
+    int cols = (w->w - 6) / 8;
+    int rows = (w->h - 30) / 16;
+    term_render(w->x + 3, w->y + 27, cols, rows);
 }
 
 static void draw_window(struct wm_window *w) {
     int x = w->x, y = w->y, ww = w->w, hh = w->h;
-    fb_rect_alpha(x + 6, y + 8, ww, hh, 0x000000, 70);
+    fb_rect_alpha(x + 6, y + 8, ww, hh, 0x000000, 60);
     fb_rect(x, y, ww, hh, 0x101E2C);
     uint32_t border = (w == &wins[focus_id]) ? 0x63D0FF : 0x3A6580;
-    fb_rect(x, y, ww, 1, border);
-    fb_rect(x, y + hh - 1, ww, 1, border);
-    fb_rect(x, y, 1, hh, border);
-    fb_rect(x + ww - 1, y, 1, hh, border);
-    fb_rect(x + 1, y + 1, ww - 2, 22, 0x1B3A52);
-    fb_text(x + 8, y + 4, w->title, 0xF2FBFF, 1);
-    fb_rect(x + 2, y + 24, ww - 4, hh - 26, w->bg);
-
-    for (int j = 0; j < hh - 26; j++) {
-        uint32_t *src = w->buf + j * ww;
-        uint32_t *dst = fb_pixels() + (y + 26 + j) * fb_pitch_px() + x + 2;
-        int n = ww - 4;
-        for (int i = 0; i < n; i++) {
-            dst[i] = src[i];
-        }
-    }
+    fb_rect(x, y, ww, 2, border);
+    fb_rect(x, y + hh - 2, ww, 2, border);
+    fb_rect(x, y, 2, hh, border);
+    fb_rect(x + ww - 2, y, 2, hh, border);
+    fb_rect(x + 2, y + 2, ww - 4, 24, 0x1B3A52);
+    fb_text(x + 8, y + 7, w->title, 0xF2FBFF, 1);
+    fb_rect(x + 2, y + 26, ww - 4, hh - 28, 0x0B1220);
+    if (w->kind == WM_KIND_TERM) draw_terminal(w);
+    else if (w->draw) w->draw(x + 3, y + 27, ww - 6, hh - 30, w->arg);
 }
 
 static void draw_cursor(int mx, int my) {
@@ -145,15 +112,7 @@ static void draw_cursor(int mx, int my) {
 }
 
 static void render(void) {
-    int fw = fb_width(), fh = fb_height();
-    if (mouse_x() >= fw || mouse_y() >= fh) {
-        int mx = mouse_x(), my = mouse_y();
-        if (mx >= fw) mx = fw - 1;
-        if (my >= fh) my = fh - 1;
-    }
     draw_desktop();
-    draw_status_content();
-
     int order[WM_MAX_WINDOWS];
     int n = 0;
     for (int i = 0; i < win_count; i++) if (wins[i].used && wins[i].visible) order[n++] = i;
@@ -167,17 +126,17 @@ static void render(void) {
 
 static void handle_mouse(void) {
     int mx = mouse_x(), my = mouse_y();
-    int btn = mouse_buttons();
-    int pressed = btn & 1;
+    int pressed = mouse_buttons() & 1;
     static int prev_pressed;
 
     if (pressed && !prev_pressed) {
+
         for (int i = win_count - 1; i >= 0; i--) {
             struct wm_window *w = &wins[i];
             if (!w->used || !w->visible) continue;
-            if (inside(w->x, w->y, w->w, 24, mx, my)) {
+            if (inside(w->x, w->y, w->w, 26, mx, my)) {
                 focus_id = i;
-                w->z = 100 + i;
+                wins[i].z = 100;
                 w->dragging = 1;
                 w->drag_dx = mx - w->x;
                 w->drag_dy = my - w->y;
@@ -192,14 +151,14 @@ static void handle_mouse(void) {
         }
     }
 
-    if (pressed && prev_pressed) {
-        if (focus_id >= 0 && wins[focus_id].dragging) {
-            int nx = mx - wins[focus_id].drag_dx;
-            int ny = my - wins[focus_id].drag_dy;
-            if (nx < 0) nx = 0;
-            if (ny < 0) ny = 0;
-            if (nx + wins[focus_id].w > fb_width()) nx = fb_width() - wins[focus_id].w;
-            if (ny + wins[focus_id].h > fb_height()) ny = fb_height() - wins[focus_id].h;
+    if (pressed && focus_id >= 0 && wins[focus_id].dragging) {
+        int nx = mx - wins[focus_id].drag_dx;
+        int ny = my - wins[focus_id].drag_dy;
+        if (nx < 0) nx = 0;
+        if (ny < 32) ny = 32;
+        if (nx + wins[focus_id].w > fb_width()) nx = fb_width() - wins[focus_id].w;
+        if (ny + wins[focus_id].h > fb_height() - 26) ny = fb_height() - 26 - wins[focus_id].h;
+        if (nx != wins[focus_id].x || ny != wins[focus_id].y) {
             wins[focus_id].x = nx;
             wins[focus_id].y = ny;
             dirty = 1;
@@ -213,12 +172,20 @@ static void handle_mouse(void) {
 
     if (mx != last_mx || my != last_my) dirty = 1;
     last_mx = mx; last_my = my; prev_pressed = pressed;
-    last_btn = btn;
 }
 
+extern int serial_rx_pending(void);
+
 void wm_tick(void) {
+    if (!fb_ready() || in_render) return;
+    if (serial_rx_pending()) return;
     handle_mouse();
-    if (!dirty) return;
+    if (!dirty && !term_dirty()) return;
+    in_render = 1;
     dirty = 0;
+    term_clear_dirty();
     render();
+    in_render = 0;
 }
+
+int wm_window_count(void) { return win_count; }

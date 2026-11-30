@@ -37,6 +37,8 @@ static int g_x = 512;
 static int g_y = 384;
 static int g_buttons;
 static int g_ready;
+static int g_maxx = 1023;
+static int g_maxy = 767;
 static uint8_t pkt[3];
 static int pkt_i;
 
@@ -76,6 +78,8 @@ int mouse_init(void) {
     return 0;
 }
 
+void mouse_set_bounds(int w, int h) { if (w > 0) g_maxx = w - 1; if (h > 0) g_maxy = h - 1; }
+
 int mouse_ready(void) { return g_ready; }
 int mouse_x(void) { return g_x; }
 int mouse_y(void) { return g_y; }
@@ -90,14 +94,12 @@ void mouse_irq(void) {
     if (pkt_i < 3) return;
     pkt_i = 0;
 
-    int dx = (int)(pkt[1] & 0x0F);
-    int dy = (int)(pkt[2] & 0x0F);
-    if (pkt[0] & 0x10) dx -= 16;
-    if (pkt[0] & 0x20) dy -= 16;
-    if (pkt[0] & 0x40) dx += 16;
-    if (pkt[0] & 0x80) dy += 16;
+    int dx = (int)pkt[1];
+    int dy = (int)pkt[2];
+    if (pkt[0] & 0x10) dx -= 256;
+    if (pkt[0] & 0x20) dy -= 256;
 
-    g_x = limit(g_x + dx, 0, 1023);
-    g_y = limit(g_y - dy, 0, 767);
+    g_x = limit(g_x + dx, 0, g_maxx);
+    g_y = limit(g_y - dy, 0, g_maxy);
     g_buttons = pkt[0] & 0x07;
 }

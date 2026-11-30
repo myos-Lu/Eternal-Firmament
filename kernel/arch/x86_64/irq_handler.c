@@ -19,9 +19,23 @@ static void kill_user_task(struct regs *r, uint64_t vector) {
 void isr_handler(struct regs *r) {
     if (r->int_no == 32) {
         extern void serial_input_poll(void);
+        extern void wm_tick(void);
+        static unsigned wm_div;
         serial_input_poll();
         sched_tick(r);
+        wm_div++;
+        if ((wm_div % 6u) == 0) wm_tick();
         outb(0x20, 0x20);
+        return;
+    }
+
+    if (r->int_no == 44) {
+        extern void mouse_irq(void);
+        extern void wm_invalidate(void);
+        mouse_irq();
+        wm_invalidate();
+        outb(0x20, 0x20);
+        outb(0xA0, 0x20);
         return;
     }
 

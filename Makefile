@@ -18,7 +18,7 @@ AST_DIR       = kernel/ast
 DRIVERS_DIR   = drivers
 GFX_DIR       = kernel/gfx
 
-CFLAGS   = -nostdlib -ffreestanding -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -fno-stack-protector -fno-pic -fno-pie -O0 -g -Wall -I$(KERNEL_INC) -I$(TD_DIR) -I$(MM_PMM_DIR) -I$(MM_PAGING_DIR) -I$(KEYBOARD_DIR) -I$(DISK_DIR) -I$(FS_DIR) -I$(NET_DIR) -I$(AST_DIR) -I$(DRIVERS_DIR)/display -I$(DRIVERS_DIR)/input
+CFLAGS   = -nostdlib -ffreestanding -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -fno-stack-protector -fno-pic -fno-pie -O0 -g -Wall -I$(KERNEL_INC) -I$(TD_DIR) -I$(MM_PMM_DIR) -I$(MM_PAGING_DIR) -I$(KEYBOARD_DIR) -I$(DISK_DIR) -I$(FS_DIR) -I$(NET_DIR) -I$(AST_DIR) -I$(DRIVERS_DIR)/display -I$(DRIVERS_DIR)/input -I$(GFX_DIR)
 CFLAGS_W = $(CFLAGS) -fshort-wchar
 
 BOOTLOADER = bootloader.efi

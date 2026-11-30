@@ -5,13 +5,15 @@
 #include "fb.h"
 
 #define WM_MAX_WINDOWS 4
+#define WM_KIND_BLANK 0
+#define WM_KIND_TERM  1
 
 void wm_init(void);
-int wm_create(const char *title, int x, int y, int w, int h, uint32_t *buf, uint32_t bg);
-struct fb_surface *wm_surface(int id);
-void wm_status_set(const char **lines, int count);
+int wm_create_cb(const char *title, int x, int y, int w, int h, int kind,
+                 void (*draw)(int x, int y, int w, int h, void *arg), void *arg);
 void wm_invalidate(void);
 void wm_tick(void);
 int wm_focus(void);
+int wm_window_count(void);
 
 #endif
