@@ -1,0 +1,90 @@
+# 用户态（ring3）落地报告
+
+第一版 ring3 链路已跑通并逐项检验：用户程序从 0x400000 以 CPL3 执行，`int $0x80` 回内核，键盘中断打断 ring3 后能回到内核栈，退出与三条隔离红线全部实测通过。
+
+## 一、这次真正改了什么
+
+1. **GDT 扩到 16 项并加 TSS**（`kernel/arch/x86_64/idt.c`）
+   新增 0x1B（用户代码，DPL3）/ 0x23（用户数据，DPL3），0x28 放 16 字节 TSS 描述符（两个 `gdt_entry` 拼成），`ltr` 在 `gdt_install` 的远返回之前完成。TSS 只填 `rsp0` 与 `iomap_base = sizeof(tss)`（等于 limit+1，表示没有 IO 位图，任何 `in/out` 都 #GP）。
+
+2. **`tss_set_rsp0()` 随任务切换**（`kernel/td/sched.c`）
+   `schedule()` 选出下一个任务后立刻 `tss_set_rsp0((uint64_t)best->stack)`，这样从 ring3 进中断时 CPU 自动落到**该任务自己的**内核栈，而不是上一个任务的残栈。
+
+3. **用户页映射 `mmu_map_user()`**（`kernel/mm/paging/paging.c`）
+   恒等映射的上级（`pml4[0]` / `pdp[0]` / `pd[i]`）本来是 `KERNEL_PML_ACCESS(0x03)`，U 位为 0，叶子给 U=1 也没用。新函数先 `mark_user_path()` 把这条路径的三级 U 位打开，再写叶子：`present|user` + 可选的 `writable`。**只读代码页 = 不开 W 位**，内核页叶子仍是 U=0，所以 U=1 的上级不会漏权限。
+
+4. **用户镜像加载 `user_image_load()`**（`kernel/ki/user_image.c`）
+   代码从 0x400000 起按 4KB 分页 `pmm_alloc_page` + 逐字节拷 + `mmu_map_user(..., 0)`；栈 4 页挂在 0x7FC000–0x800000，可写；初始 `rsp = 0x800000 - 16`。
+
+5. **扁平二进制构建链**（`users/public/` + `Makefile`）
+   `user_init.c` → `-ffunction-sections` 编译 → `user.ld`（`ENTRY(_start)`，`.text : { *(.text._start) *(.text*) *(.rodata*) *(.data*) }`，`. = 0x400000`）→ `objcopy -O binary` → `user_blob.S` 用 `.incbin "user_init.bin"` 内嵌进内核 `.rodata`。`_start` 必须排第一，否则 0x400000 落到的不是入口。
+
+6. **syscall ABI 换成 Linux 风格**（`kernel/td/syscall.c`）
+   `rax` 号、`rdi/rsi/rdx` 参数、返回值也在 `rax`。
+   - `1 SYS_WRITE(fd, buf, len)`：fd 必须 1，`user_range_ok()` 逐页 `mmu_virt_to_phys` 验证 [0x400000,0x800000) 且页已映射，否则返回 -1；通过后逐字节 `serial_write`。
+   - `31 SYS_READ_KEY()`：缓冲区空 → `rax=0` → 登记 `kbd_waiter` → `task_block(r,0)`；键盘中断置 READY 并唤醒。
+   - `60 SYS_EXIT()`：`task_set_state(current, DEAD)` + `schedule(r)`。
+   - 旧的 `2/3/4` 保留（版本号、mark_interactive、sleep）。
+
+7. **用户任务 `create_user_task()`**（`kernel/td/sched.c`）
+   复用 `alloc_task_slot()`，只覆写构造帧：`rip=entry / cs=0x1B / ss=0x23 / rsp=user stack / rflags=0x202`，并置 `is_user=1`。内核栈仍是 `t->stack`，专供 `rsp0`。
+
+8. **异常按 CPL 分流**（`kernel/arch/x86_64/irq_handler.c`）
+   `#PF`：`cs & 3` → 打印 `user page fault at <cr2>` + 杀任务 + 调度；CPL0 仍走原来的 `mmu_page_fault_handler`（自动补页那条路只留给内核，用户态够不着，否则用户随便越界就能拿到内存）。
+   其余向量：CPL3 → 杀任务，CPL0 → 原来的打印 + `hlt` 停机。
+
+## 二、检验结果（全部在真实 qemu + OVMF 冷启动上跑）
+
+| 检验项 | 手段 | 结果 |
+|---|---|---|
+| 真的进了 ring3 | 用户程序读 `%%cs` 并经 `SYS_WRITE` 打印 | `cs=0x1b`（RPL=3） |
+| 回显链路 | 注入 `hello world` | 逐字回显正确 |
+| 键盘中断能打断 ring3 | 用户阻塞在 `SYS_READ_KEY` 时注入按键 | 唤醒并回显，证明 TSS `rsp0` 生效 |
+| 高频读键不丢字 | 50ms 间隔连打 140 键（不含 q） | 140/140 完全一致 |
+| 退出 | 打 `q` → `SYS_EXIT` | 打印 `user: bye`，之后日志零增长 |
+| 代码页只读 | 用户写 0x400000 | `user page fault at 400000` → 任务被杀 |
+| 内核页不可读 | 用户读 0x100000 | `user page fault at 100000` → 任务被杀 |
+| 坏指针 syscall | `SYS_WRITE(1, 0x100000, 16)` | 返回 -1，不写串口 |
+| 非法地址外写 | 用户写 0x900000（>0x800000 且未映射） | `#PF` → 杀任务，不触发内核自动补页 |
+| 空闲 CPU | 用户阻塞后测 `/proc/<pid>/stat` | 6 秒 11 tick ≈ **1.8%**（与纯内核 shell 时代一致） |
+| 调度器仍记账 | 临时在 `SYS_READ_KEY` 打点打印 `pillar_height` | 逐键 10→15，配额封顶 5 级，与 ring0 时完全一致 |
+| 冷启动 | 连续两次完整冷启动 | 均干净进 ring3，无 `Int:`/`#GP` |
+
+## 三、踩到的坑
+
+**`.incbin` 的搜索路径把旧二进制打进了内核。** `make` 的规则把 `user_init.bin` 生成在项目根，而 `user_blob.S` 里写 `.incbin "user_init.bin"` 且编译时带了 `-I users/public`，汇编器先命中当前目录、再命中 `-I`，于是读的是 `users/public/user_init.bin`（另一次实验留在那里的旧文件）。症状极隐蔽：`kernel.elf` 一直是 61776 字节、`strings` 里搜不到新程序里的字符串。修法是**只保留根目录一份 `user_init.bin`，去掉 `-I`**，让 `.incbin` 只有一个候选。
+
+**别用名字对不上的输出判定。** 第一版 `_start` 排在 `syscall3` 后面，`.text` 起点是 `syscall3`，`rip=0x400000` 会直接跳进一个 `endbr64; push rbp` 的函数中段。加 `-ffunction-sections` 并在链接脚本里把 `*(.text._start)` 排到最前才对齐。
+
+## 四、现在的内存与权限格局
+
+| 区域 | 虚拟地址 | 权限 | 说明 |
+|---|---|---|---|
+| 内核代码/数据 | 0x100000 起 | U=0、W=1 | 恒等映射，用户不可读写 |
+| 用户代码 | 0x400000 | U=1、W=0 | 只读可执行，写即 #PF |
+| 用户栈 | 0x7FC000–0x800000 | U=1、W=1 | 4 页，向下增长 |
+| 用户可见上限 | < 0x800000 | — | `user_range_ok` 与 syscall 都按这条线卡 |
+
+## 五、仍然没做（下一步的候选）
+
+1. **独立地址空间**：目前用户和内核共用 `pml4_table`，隔离靠 U 位。要做真进程隔离得给每个任务一份 PML4 + 切换 CR3，并把内核搬到高半区（用户已拍板"内核先别搬"，所以这一条排在后面）。
+2. **把 shell 搬进 ring3**：`users/public/shell.c` 现在是编进内核跑在 ring0 的旧版，搬过去要把 `ef -v`/`help`/`\h` 全改成 syscall，并给 `SYS_WRITE` 加换行/格式化辅助。
+3. **任务槽回收**：`SYS_EXIT` 只把状态置 DEAD，槽位与页不回收，反复起停会耗尽 16 个槽。
+4. **fd 概念**：现在 `SYS_WRITE` 硬编码 fd==1 走串口，没抽象。
+5. **用户代码 RX 已做**，但用户栈没有 guard page（越界会写进相邻页而不是立刻炸）。
+
+## 六、代码地图
+
+```
+kernel/arch/x86_64/idt.c        GDT 16 项 + TSS + ltr + tss_set_rsp0
+kernel/arch/x86_64/irq_handler.c  CPL3 异常杀任务 / CPL0 原逻辑
+kernel/mm/paging/paging.c       mark_user_path + mmu_map_user
+kernel/ki/user_image.c          用户镜像与栈的加载
+kernel/ki/main.c                user_image_load + create_user_task
+kernel/td/sched.c               create_user_task + schedule 里设 rsp0
+kernel/td/syscall.c             write/read_key/exit 新 ABI + user_range_ok
+users/public/user_init.c        最小用户程序（打印 cs、回显、q 退出）
+users/public/user.ld            0x400000 起、_start 第一的链接脚本
+users/public/user_blob.S        .incbin 内嵌
+Makefile                        user_init.bin → user_blob.o → kernel.elf
+```

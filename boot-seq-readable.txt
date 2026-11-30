@@ -1,0 +1,25 @@
+[CLEAR][CLEAR]BdsDxe: failed to load Boot0001 "UEFI QEMU DVD-ROM QM00005 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x2,0xFFFF,0x0): Not Found
+BdsDxe: loading Boot0002 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+BdsDxe: starting Boot0002 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+[CLEAR]Eternal Firmament OS
+Jumping to kernel...
+Kernel started.
+Kernel started (UEFI).
+PMM initialized (hardcoded fallback).
+GDT/IDT installed.
+Initializing page tables.
+Setting up 4KB identity map, 0x0 - 0x4000000
+Loading CR3, switching stack
+Paging enabled. Returning to kernel.
+PIT, scheduler and keyboard initialized.
+ef> help
+Available commands:
+  ef -v      Show system version
+  help       Show this help
+  \h        Alias for help
+ef> ef -v
+Eternal Firmament OS v0.1
+ef> aaaaaaaaaaaaaaaaaaaa
+Unknown command.
+ef> 
+ef> bbbbbbbbbb

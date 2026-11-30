@@ -1,0 +1,98 @@
+CC      = gcc
+LD      = ld
+MINGW   = x86_64-w64-mingw32-gcc
+
+KERNEL_INC    = kernel/include
+BOOT_DIR      = boot
+KI_DIR        = kernel/ki
+TD_DIR        = kernel/td
+ARCH_DIR      = kernel/arch/x86_64
+MM_PMM_DIR    = kernel/mm/pmm
+MM_PAGING_DIR = kernel/mm/paging
+USER_PUBLIC   = users/public
+KEYBOARD_DIR  = drivers/keyboard
+
+CFLAGS   = -nostdlib -ffreestanding -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -fno-stack-protector -fno-pic -fno-pie -O0 -g -Wall -I$(KERNEL_INC) -I$(TD_DIR) -I$(MM_PMM_DIR) -I$(MM_PAGING_DIR) -I$(KEYBOARD_DIR)
+CFLAGS_W = $(CFLAGS) -fshort-wchar
+
+BOOTLOADER = bootloader.efi
+KERNEL     = kernel.elf
+IMAGE      = disk.img
+
+KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o user_image.o user_blob.o
+
+.PHONY: all clean run
+
+all: $(IMAGE)
+
+$(BOOTLOADER): $(BOOT_DIR)/bootloader.c
+	$(MINGW) -nostdlib -shared -Wl,--subsystem,10 -Wl,-e,efi_main -o $@ $<
+
+entry.o: $(ARCH_DIR)/entry.S
+	$(CC) -c -nostdlib -ffreestanding -mno-red-zone -fno-pic -fno-pie -o $@ $<
+
+irq.o: $(ARCH_DIR)/irq.S
+	$(CC) -c -nostdlib -ffreestanding -mno-red-zone -fno-pic -fno-pie -o $@ $<
+
+kernel.o: $(KI_DIR)/main.c
+	$(CC) $(CFLAGS_W) -c $< -o $@
+
+pmm.o: $(MM_PMM_DIR)/pmm.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+paging.o: $(MM_PAGING_DIR)/paging.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+sched.o: $(TD_DIR)/sched.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+idt.o: $(ARCH_DIR)/idt.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+syscall.o: $(TD_DIR)/syscall.c
+	$(CC) $(CFLAGS_W) -c $< -o $@
+
+irq_handler.o: $(ARCH_DIR)/irq_handler.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+utils.o: $(KI_DIR)/utils.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+keyboard.o: $(KEYBOARD_DIR)/keyboard.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+shell.o: $(USER_PUBLIC)/shell.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+user_init.bin: $(USER_PUBLIC)/user_init.c $(USER_PUBLIC)/user.ld
+	$(CC) -c -nostdlib -ffreestanding -ffunction-sections -fdata-sections -mno-red-zone -fno-pic -fno-pie -O0 -Wall -o user_init.o $(USER_PUBLIC)/user_init.c
+	$(LD) -nostdlib -T $(USER_PUBLIC)/user.ld -o user_init.elf user_init.o
+	objcopy -O binary user_init.elf $@
+
+user_blob.o: $(USER_PUBLIC)/user_blob.S user_init.bin
+	$(CC) -c -nostdlib -ffreestanding -mno-red-zone -fno-pic -fno-pie -o $@ $<
+
+user_image.o: $(KI_DIR)/user_image.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(KERNEL): $(KERNEL_OBJS)
+	$(LD) -nostdlib -T $(KI_DIR)/kernel.ld -e _start -o $@ $(KERNEL_OBJS)
+
+$(IMAGE): $(BOOTLOADER) $(KERNEL)
+	rm -f $(IMAGE)
+	dd if=/dev/zero of=$(IMAGE) bs=1M count=64 status=none
+	mkfs.fat -F 32 $(IMAGE) >/dev/null
+	mmd -i $(IMAGE) ::EFI
+	mmd -i $(IMAGE) ::EFI/BOOT
+	mcopy -i $(IMAGE) $(BOOTLOADER) ::EFI/BOOT/BOOTX64.EFI
+	mcopy -i $(IMAGE) $(KERNEL) ::kernel.elf
+
+run: $(IMAGE)
+	qemu-system-x86_64 -machine q35 -m 256M \
+	 -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+	 -drive if=pflash,format=raw,file=./OVMF_VARS.fd \
+	 -drive file=$(IMAGE),format=raw,if=ide \
+	 -display none -serial stdio -net none
+
+clean:
+	rm -f *.o user_init.elf user_init.bin $(BOOTLOADER) $(KERNEL) $(IMAGE)

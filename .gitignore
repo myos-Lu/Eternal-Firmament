@@ -1,0 +1,12 @@
+*.o
+*.elf
+*.efi
+*.bin
+*.img
+*.log
+*.zip
+OVMF_VARS.fd
+dist/
+*.orig-simple
+*.pre-quota
+*.pre-user

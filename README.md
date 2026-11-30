@@ -1,0 +1,61 @@
+# Eternal Firmament OS
+
+一个从零手写的 x86_64 UEFI 操作系统。没有借 Linux 的任何代码，核心全部自己实现：引导、物理内存、分页、中断、调度器、系统调用、用户态。
+
+现在的状态：**能冷启动进 ring3**。内核在 ring0，一个最小用户程序在 ring3 通过 `int $0x80` 读键盘、写串口、退出，页级隔离与特权指令拦截均已实测。
+
+## 构建
+
+依赖：`gcc`、`x86_64-w64-mingw32-gcc`、`ld`、`objcopy`、`mkfs.fat`、`mmd`、`mcopy`、`qemu-system-x86_64`、OVMF。
+
+```sh
+make          # 产出 bootloader.efi / kernel.elf / disk.img (64M FAT32)
+```
+
+`make` 的流水线：
+
+1. `bootloader.c` → `bootloader.efi`（`-Wl,--subsystem,10` 的 PE，UEFI 直接加载）；
+2. 内核各 `.o` → `kernel.elf`（`ld -T kernel/ki/kernel.ld -e _start`）；
+3. `users/public/user_init.c` → `user.ld`（0x400000 起、`_start` 排第一）→ `objcopy -O binary` → `user_blob.S` 用 `.incbin` 内嵌；
+4. 造 64M FAT32 `disk.img`，把 `BOOTX64.EFI` 与 `kernel.elf` 拷进去。
+
+## 运行
+
+```sh
+qemu-system-x86_64 -machine q35 -m 256M \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,file=./OVMF_VARS.fd \
+  -drive file=disk.img,format=raw,if=ide,file.locking=off
+```
+
+串口日志用 `-serial file:out.log` 抓。看到 `user: entered ring3, cs=0x1b` 即成功。
+
+## 结构
+
+```
+boot/            UEFI 引导器（LoadImage + StartImage 跳内核）
+kernel/ki/       入口、main、链接脚本、用户镜像加载
+kernel/arch/     GDT/TSS、IDT、ISR 汇编、异常与 IRQ 派发
+kernel/mm/       物理内存（位图）、4KB 分页、用户页映射
+kernel/td/       调度器（光柱优先级 + 配额账本）、syscall
+drivers/         键盘（扫描码 + 环形缓冲 + 等待者唤醒）
+users/public/    用户态程序与构建脚本
+*.md             设计文档与实测报告
+```
+
+## 内核要点
+
+- **启动**：UEFI 拿内存图 → 位图分配器 → 建自己的 GDT/IDT → 4KB 恒等映射 0–4GB → 装 CR3 → 跳内核。
+- **调度器**：每个任务有一根"光柱"（`pillar_height`，基准 10、范围 0–20）。升级来源有配额桶（回应 5 / 公平 4 / 睡眠 1），用 `grant_stack` 记来源标签、LIFO 回收，`10 - dip_levels + Σstanding == height` 是硬不变量；降级只有一条路径，升级后有 100 滴答保护期。
+- **用户态**：GDT 16 项含 `0x1B/0x23/0x28(TSS)`；用户代码 0x400000 只读、栈 0x7FC000–0x800000 可写；syscall 走 `int $0x80`（`1 write` / `31 read_key` / `60 exit`）；异常按 `cs & 3` 分流，CPL3 一律杀任务。
+- **阻塞读键**：缓冲区空就登记等待者并 `task_block`，键盘中断压字符后唤醒——空闲时 CPU 约 2%。
+
+## 文档
+
+- `FIXES.md` — 早期三个 bug（抢占丢现场、光柱衰减到 0、固件遗留向量）的取证与修法
+- `SCHED.md` / `SCHED-DESIGN-NOTES.md` / `SCHED-VERIFY.md` — 调度器条款、配额账本设计、完整检验报告
+- `USER-MODE-DESIGN.md` / `USER-MODE-IMPL.md` — ring3 的六条硬前提、内存布局、落地与实测
+
+## 未做
+
+独立地址空间（每任务 PML4 + 切 CR3）、把 shell 整体搬进 ring3、任务槽回收、fd 抽象、文件系统、图形、网络。
