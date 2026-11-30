@@ -6,6 +6,7 @@
 #include "net.h"
 #include "ast.h"
 #include "ahci.h"
+#include "fb.h"
 
 typedef unsigned short wchar_t;
 
@@ -27,7 +28,11 @@ static void serial_putc(char c) {
 }
 
 void serial_write(const char *s) {
-    while (*s) serial_putc(*s++);
+    while (*s) {
+        serial_putc(*s);
+        if (fb_ready()) term_putc(*s);
+        s++;
+    }
 }
 
 void serial_print_hex(uint64_t val) {
@@ -91,6 +96,7 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
     serial_write("Kernel started.\r\n");
     uefi_print(ST, L"Kernel started (UEFI).\r\n");
 
+
     if (info && info->magic == BOOT_INFO_MAGIC && info->version >= 1 && info->mmap) {
         pmm_init_uefi(info->mmap, info->mmap_size, info->desc_size);
         serial_write("PMM initialized (UEFI).\r\n");
@@ -104,6 +110,13 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
     serial_write("GDT/IDT installed.\r\n");
 
     mmu_init_page_tables();
+
+    if (fb_init(info) == 0) {
+        term_init();
+        serial_write("FB: graphics ready\r\n");
+    } else {
+        serial_write("FB: no framebuffer\r\n");
+    }
 
     __asm__ volatile ("cli");
     sched_init();

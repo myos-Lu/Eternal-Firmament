@@ -1,0 +1,299 @@
+#include "fb.h"
+#include "boot_info.h"
+#include "font8x16.h"
+#include "paging.h"
+
+extern void serial_write(const char *s);
+
+typedef struct _EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
+    void *Reset;
+    void *OutputString;
+    void *TestString;
+    void *QueryMode;
+    void *SetMode;
+    void *SetAttribute;
+    void *ClearScreen;
+    void *SetCursorPosition;
+    void *EnableCursor;
+    void *Mode;
+} EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL;
+
+typedef struct {
+    unsigned char Hdr[24];
+    unsigned short *FirmwareVendor;
+    unsigned int FirmwareRevision;
+    unsigned int pad;
+    void *ConsoleInHandle;
+    void *ConIn;
+    void *ConsoleOutHandle;
+    EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *ConOut;
+    void *StandardErrorHandle;
+    void *StdErr;
+    void *RuntimeServices;
+    void *BootServices;
+} EFI_SYSTEM_TABLE;
+
+typedef struct {
+    uint32_t Data1;
+    uint16_t Data2;
+    uint16_t Data3;
+    uint8_t  Data4[8];
+} EFI_GUID;
+
+typedef struct {
+    uint32_t Version;
+    uint32_t HorizontalResolution;
+    uint32_t VerticalResolution;
+    uint32_t PixelFormat;
+    uint8_t  PixelInformation[16];
+    uint32_t PixelsPerScanLine;
+} EFI_GOP_MODE_INFO;
+
+typedef struct {
+    uint32_t MaxMode;
+    uint32_t Mode;
+    EFI_GOP_MODE_INFO *Info;
+    uint32_t SizeOfInfo;
+    uint64_t FrameBufferBase;
+    uint64_t FrameBufferSize;
+} EFI_GOP_MODE;
+
+typedef struct {
+    void *QueryMode;
+    void *SetMode;
+    void *Blt;
+    EFI_GOP_MODE *Mode;
+} EFI_GOP;
+
+typedef uint64_t (*LOCATE_PROTOCOL)(EFI_GUID *guid, void *reg, void **iface);
+
+static uint32_t *g_pix;
+static int g_w;
+static int g_h;
+static int g_pitch;
+static int g_ready;
+
+int fb_ready(void) { return g_ready; }
+int fb_width(void) { return g_w; }
+int fb_height(void) { return g_h; }
+uint32_t *fb_pixels(void) { return g_pix; }
+int fb_pitch_px(void) { return g_pitch; }
+
+static int g_bgr = 1;
+
+static uint32_t map_color(uint32_t rgb) {
+    if (!g_bgr) return rgb;
+    int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+    return (uint32_t)((b << 16) | (g << 8) | r);
+}
+
+int fb_init(struct boot_info *info) {
+    if (!info || !info->fb_addr || info->fb_width == 0 || info->fb_height == 0) return -1;
+    g_pix = (uint32_t *)info->fb_addr;
+    g_w = (int)info->fb_width;
+    g_h = (int)info->fb_height;
+    g_pitch = (int)(info->fb_scanline_bytes / 4);
+    if (g_pitch < g_w) g_pitch = g_w;
+    g_bgr = (info->fb_pixel_format != 1);
+    uint64_t fb_base = (uint64_t)(uintptr_t)g_pix;
+    uint64_t fb_bytes = (uint64_t)g_pitch * 4 * (uint64_t)g_h;
+    mmu_map_mmio(fb_base, fb_bytes + 0x200000);
+    g_ready = 1;
+    return 0;
+}
+
+void fb_clear(uint32_t rgb) {
+    if (!g_ready) return;
+    for (int y = 0; y < g_h; y++)
+        for (int x = 0; x < g_w; x++) g_pix[y * g_pitch + x] = map_color(rgb);
+}
+
+void fb_pixel(int x, int y, uint32_t rgb) {
+    if (!g_ready || x < 0 || y < 0 || x >= g_w || y >= g_h) return;
+    g_pix[y * g_pitch + x] = rgb;
+}
+
+void fb_rect(int x, int y, int w, int h, uint32_t rgb) {
+    if (!g_ready) return;
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > g_w) w = g_w - x;
+    if (y + h > g_h) h = g_h - y;
+    if (w <= 0 || h <= 0) return;
+    for (int j = 0; j < h; j++) {
+        uint32_t *row = g_pix + (y + j) * g_pitch + x;
+        for (int i = 0; i < w; i++) row[i] = map_color(rgb);
+    }
+}
+
+void fb_rect_alpha(int x, int y, int w, int h, uint32_t rgb, uint8_t alpha) {
+    if (!g_ready) return;
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > g_w) w = g_w - x;
+    if (y + h > g_h) h = g_h - y;
+    if (w <= 0 || h <= 0) return;
+    int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+    for (int j = 0; j < h; j++) {
+        uint32_t *row = g_pix + (y + j) * g_pitch + x;
+        for (int i = 0; i < w; i++) {
+            uint32_t p = row[i];
+            int pr = (p >> 16) & 0xFF, pg = (p >> 8) & 0xFF, pb = p & 0xFF;
+            row[i] = (uint32_t)(((pr * (255 - alpha) + r * alpha) / 255) << 16 |
+                                ((pg * (255 - alpha) + g * alpha) / 255) << 8 |
+                                ((pb * (255 - alpha) + b * alpha) / 255));
+        }
+    }
+}
+
+void fb_text(int x, int y, const char *s, uint32_t rgb, int scale) {
+    if (!g_ready || !s) return;
+    int cx = x;
+    while (*s) {
+        unsigned char ch = (unsigned char)*s++;
+        if (ch < 0x20 || ch > 0x7E) { cx += 8 * scale; continue; }
+        const unsigned char *glyph = font8x16[ch - 0x20];
+        for (int gy = 0; gy < 16; gy++) {
+            unsigned char bits = glyph[gy];
+            for (int gx = 0; gx < 8; gx++) {
+                if (!(bits & (0x80 >> gx))) continue;
+                for (int sy = 0; sy < scale; sy++)
+                    for (int sx = 0; sx < scale; sx++)
+                        fb_pixel(cx + gx * scale + sx, y + gy * scale + sy, rgb);
+            }
+        }
+        cx += 8 * scale;
+    }
+}
+
+void fb_rect_surf(struct fb_surface *s, int x, int y, int w, int h, uint32_t rgb) {
+    if (!s) return;
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > s->w) w = s->w - x;
+    if (y + h > s->h) h = s->h - y;
+    if (w <= 0 || h <= 0) return;
+    for (int j = 0; j < h; j++) {
+        uint32_t *row = s->pix + (y + j) * (s->pitch ? s->pitch : s->w) + x;
+        for (int i = 0; i < w; i++) row[i] = rgb;
+    }
+}
+
+void fb_clear_surf(struct fb_surface *s, uint32_t rgb) {
+    if (!s) return;
+    for (int j = 0; j < s->h; j++)
+        for (int i = 0; i < s->w; i++) s->pix[j * (s->pitch ? s->pitch : s->w) + i] = map_color(rgb);
+}
+
+void fb_text_surf(struct fb_surface *surf, int x, int y, const char *t, uint32_t rgb, int scale) {
+    if (!surf || !t) return;
+    int cx = x;
+    while (*t) {
+        unsigned char ch = (unsigned char)*t++;
+        if (ch < 0x20 || ch > 0x7E) { cx += 8 * scale; continue; }
+        const unsigned char *glyph = font8x16[ch - 0x20];
+        for (int gy = 0; gy < 16; gy++) {
+            unsigned char bits = glyph[gy];
+            for (int gx = 0; gx < 8; gx++) {
+                if (!(bits & (0x80 >> gx))) continue;
+                for (int sy = 0; sy < scale; sy++) {
+                    int yy = y + gy * scale + sy;
+                    if (yy < 0 || yy >= surf->h) continue;
+                    for (int sx = 0; sx < scale; sx++) {
+                        int xx = cx + gx * scale + sx;
+                        if (xx < 0 || xx >= surf->w) continue;
+                        surf->pix[yy * surf->w + xx] = map_color(rgb);
+                    }
+                }
+            }
+        }
+        cx += 8 * scale;
+    }
+}
+
+void fb_blit_surface(int dx, int dy, struct fb_surface *surf) {
+    if (!g_ready || !surf) return;
+    int x0 = dx < 0 ? -dx : 0;
+    int y0 = dy < 0 ? -dy : 0;
+    int w = surf->w - x0;
+    int h = surf->h - y0;
+    if (dx + w > g_w) w = g_w - dx;
+    if (dy + h > g_h) h = g_h - dy;
+    for (int j = y0; j < y0 + h; j++) {
+        uint32_t *src = surf->pix + j * surf->w + x0;
+        uint32_t *dst = g_pix + (dy + j) * g_pitch + dx + x0;
+        for (int i = 0; i < w; i++) dst[i] = src[i];
+    }
+}
+
+
+static struct fb_surface g_term;
+static int g_term_cols;
+static int g_term_rows;
+static int g_cx;
+static int g_cy;
+static int g_esc;
+static uint32_t g_fg = 0xCFE8FF;
+static uint32_t g_bg = 0x0B1220;
+
+struct fb_surface *term_surface(void) { return &g_term; }
+int term_cols(void) { return g_term_cols; }
+int term_rows(void) { return g_term_rows; }
+
+void term_init(void) {
+    int w = g_w / 8;
+    int h = g_h / 16;
+    if (w > 160) w = 160;
+    if (h > 60) h = 60;
+    g_term.pix = g_pix;
+    g_term.w = w * 8;
+    g_term.h = h * 16;
+    g_term.pitch = g_pitch;
+    g_term_cols = w;
+    g_term_rows = h;
+    g_cx = 0;
+    g_cy = 0;
+    g_esc = 0;
+    fb_clear_surf(&g_term, g_bg);
+}
+
+static void term_newline(void) {
+    g_cx = 0;
+    g_cy++;
+}
+
+static void term_scroll(void) {
+    for (int y = 1; y < g_term_rows; y++) {
+        uint32_t *src = g_term.pix + y * 8 * g_term.pitch;
+        uint32_t *dst = g_term.pix + (y - 1) * 8 * g_term.pitch;
+        for (int i = 0; i < g_term.w; i++) dst[i] = src[i];
+    }
+    fb_rect_surf(&g_term, 0, (g_term_rows - 1) * 16, g_term.w, 16, g_bg);
+}
+
+void term_putc(char c) {
+    if (!g_ready) return;
+    if (g_esc) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) g_esc = 0;
+        return;
+    }
+    if (c == 0x1B) { g_esc = 1; return; }
+    if (c == '\n') { term_newline(); }
+    else if (c == '\r') { g_cx = 0; }
+    else if (c == '\b') { if (g_cx > 0) g_cx--; }
+    else if (c >= 0x20 && c <= 0x7E) {
+        if (g_cx >= g_term_cols) term_newline();
+        if (g_cy >= g_term_rows) term_scroll();
+        int px = g_cx * 8;
+        int py = g_cy * 16;
+        for (int gy = 0; gy < 16; gy++) {
+            unsigned char bits = font8x16[c - 0x20][gy];
+            for (int gx = 0; gx < 8; gx++)
+                g_term.pix[(py + gy) * g_term.pitch + px + gx] = map_color((bits & (0x80 >> gx)) ? g_fg : g_bg);
+        }
+        g_cx++;
+    }
+    if (g_cy >= g_term_rows) term_scroll();
+}
+
+void term_puts(const char *s) { while (*s) term_putc(*s++); }

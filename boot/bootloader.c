@@ -107,6 +107,54 @@ typedef struct {
     uint64_t p_align;
 } Elf64_Phdr;
 
+
+typedef struct {
+    uint32_t MaxMode;
+    uint32_t Mode;
+    struct EFI_GOP_MODE_INFO_S *Info;
+    uint32_t SizeOfInfo;
+    uint64_t FrameBufferBase;
+    uint64_t FrameBufferSize;
+} EFI_GOP_MODE;
+
+struct EFI_GOP_S;
+typedef EFI_STATUS (__attribute__((ms_abi)) *EFI_GOP_SET_MODE)(struct EFI_GOP_S *This, uint32_t ModeNumber);
+typedef EFI_STATUS (__attribute__((ms_abi)) *EFI_GOP_QUERY_MODE)(struct EFI_GOP_S *This, uint32_t ModeNumber, struct EFI_GOP_MODE_INFO_S **Info, uint64_t SizeOfInfo);
+
+typedef struct EFI_GOP_S {
+    EFI_GOP_QUERY_MODE QueryMode;
+    EFI_GOP_SET_MODE SetMode;
+    void *Blt;
+    EFI_GOP_MODE *Mode;
+} EFI_GOP;
+
+typedef struct EFI_GOP_MODE_INFO_S {
+    uint32_t Version;
+    uint32_t HorizontalResolution;
+    uint32_t VerticalResolution;
+    uint32_t PixelFormat;
+    uint8_t  PixelInformation[16];
+    uint32_t PixelsPerScanLine;
+} EFI_GOP_MODE_INFO;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    void *system_table;
+    void *mmap;
+    uint64_t mmap_size;
+    uint64_t desc_size;
+    void *fb_addr;
+    uint32_t fb_width;
+    uint32_t fb_height;
+    uint32_t fb_scanline_bytes;
+    uint32_t fb_pixel_format;
+    void *acpi_rsdp;
+    const char *cmdline;
+} BOOT_INFO;
+
+#define BOOT_INFO_MAGIC 0x544F4F42u
+
 #define PT_LOAD 1
 
 typedef EFI_STATUS (__attribute__((ms_abi)) *EFI_LOCATE_PROTOCOL)(EFI_GUID *, void *, void **);
@@ -171,9 +219,38 @@ EFI_STATUS load_kernel(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *ST) {
         for (uint64_t j = filesz; j < memsz; j++) dest[j] = 0;
     }
 
-    void (*kernel_entry)(EFI_SYSTEM_TABLE*, void*) = (void (*)(EFI_SYSTEM_TABLE*, void*))ehdr->e_entry;
+    BOOT_INFO *bi = (BOOT_INFO *)(uint64_t)0x10000;
+    for (uint64_t i = 0; i < sizeof(BOOT_INFO); i++) ((uint8_t *)bi)[i] = 0;
+    bi->magic = BOOT_INFO_MAGIC;
+    bi->version = 1;
+    bi->system_table = ST;
+
+    EFI_GUID gopGuid = {0x9042a9de,0x23dc,0x4a38,{0x96,0xfb,0x7a,0xde,0xd0,0x80,0x51,0x6a}};
+    EFI_GOP *gop = 0;
+    if (LocateProtocol(&gopGuid, 0, (void **)&gop) == 0 && gop && gop->Mode && gop->Mode->Info) {
+        uint32_t best = 0;
+        unsigned int best_area = 0;
+        for (uint32_t mi = 0; mi < gop->Mode->MaxMode; mi++) {
+            struct EFI_GOP_MODE_INFO_S *inf = 0;
+            if (gop->QueryMode(gop, mi, &inf, gop->Mode->SizeOfInfo) != 0 || !inf) continue;
+            unsigned int w = inf->HorizontalResolution, h = inf->VerticalResolution;
+            if (w >= 800 && w <= 1366 && h >= 600 && h <= 768 && w * h > best_area) {
+                best_area = w * h;
+                best = mi;
+            }
+        }
+        if (best_area) gop->SetMode(gop, best);
+        bi->fb_addr = (void *)(uint64_t)gop->Mode->FrameBufferBase;
+        bi->fb_width = gop->Mode->Info->HorizontalResolution;
+        bi->fb_height = gop->Mode->Info->VerticalResolution;
+        bi->fb_scanline_bytes = gop->Mode->Info->PixelsPerScanLine * 4;
+        bi->fb_pixel_format = gop->Mode->Info->PixelFormat;
+        print(ConOut, L"GOP framebuffer captured\r\n");
+    }
+
+    void (__attribute__((ms_abi)) *kernel_entry)(EFI_SYSTEM_TABLE*, BOOT_INFO*) = (void (__attribute__((ms_abi)) *)(EFI_SYSTEM_TABLE*, BOOT_INFO*))ehdr->e_entry;
     print(ConOut, L"Jumping to kernel...\r\n");
-    kernel_entry(ST, 0);
+    kernel_entry(ST, bi);
 
     return EFI_SUCCESS;
 }

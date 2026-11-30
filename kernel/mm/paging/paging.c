@@ -57,6 +57,44 @@ page_entry_t* mmu_get_pte(uint64_t virt_addr, int make) {
     return &pt[pt_idx];
 }
 
+static page_entry_t mmio_pd[512] __attribute__((aligned(4096)));
+
+void mmu_map_mmio(uint64_t base, uint64_t size) {
+    uint64_t start = base & ~0x1FFFFFULL;
+    uint64_t end = base + size;
+    unsigned int pdp_idx = (unsigned int)((start >> 30) & ENTRY_MASK);
+    page_entry_t *pdp = (page_entry_t *)(uintptr_t)(kernel_pml4[0].bits.address << PAGE_SHIFT);
+    if (!pdp[pdp_idx].bits.present) {
+        for (int i = 0; i < 512; i++) mmio_pd[i].raw = 0;
+        pdp[pdp_idx].raw = ((uint64_t)(uintptr_t)mmio_pd) | KERNEL_PML_ACCESS;
+    }
+    page_entry_t *pd = (page_entry_t *)(uintptr_t)(pdp[pdp_idx].bits.address << PAGE_SHIFT);
+    for (uint64_t a = start; a < end; a += 0x200000) {
+        unsigned int idx = (unsigned int)((a >> 21) & ENTRY_MASK);
+        pd[idx].raw = (a & 0x000FFFFFFFFFF000ULL) | KERNEL_PML_ACCESS | 0x10 | 0x80;
+    }
+    mmu_invalidate_page(base);
+}
+
+void mmu_map_huge_page(uint64_t virt_addr, uint64_t phys_addr, uint64_t flags) {
+    unsigned int pml4_idx = (virt_addr >> 39) & ENTRY_MASK;
+    unsigned int pdp_idx  = (virt_addr >> 30) & ENTRY_MASK;
+    unsigned int pd_idx   = (virt_addr >> 21) & ENTRY_MASK;
+    if (pml4_idx != 0) return;
+    page_entry_t *pdp = (page_entry_t *)(uintptr_t)(kernel_pml4[0].bits.address << PAGE_SHIFT);
+    if (!pdp[pdp_idx].bits.present) {
+        uint64_t new_page = pmm_alloc_page();
+        if (!new_page) return;
+        memset((void *)(uintptr_t)new_page, 0, PAGE_SIZE);
+        pdp[pdp_idx].raw = new_page | KERNEL_PML_ACCESS;
+    }
+    if (pdp[pdp_idx].bits.huge) return;
+    page_entry_t *pd = (page_entry_t *)(uintptr_t)(pdp[pdp_idx].bits.address << PAGE_SHIFT);
+    uint64_t phys = phys_addr & 0x000FFFFFFFFFF000ULL;
+    pd[pd_idx].raw = phys | flags | 0x80;
+    mmu_invalidate_page(virt_addr);
+}
+
 void mmu_map_page(uint64_t virt_addr, uint64_t phys_addr, uint64_t flags) {
     page_entry_t *pte = mmu_get_pte(virt_addr, 1);
     if (!pte) return;

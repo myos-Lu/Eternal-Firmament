@@ -11,3 +11,4 @@ dist/
 *.pre-quota
 *.pre-user
 run-live/
+.fuse*
