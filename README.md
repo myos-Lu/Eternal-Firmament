@@ -56,6 +56,12 @@ users/public/    用户态程序与构建脚本
 - `SCHED.md` / `SCHED-DESIGN-NOTES.md` / `SCHED-VERIFY.md` — 调度器条款、配额账本设计、完整检验报告
 - `USER-MODE-DESIGN.md` / `USER-MODE-IMPL.md` — ring3 的六条硬前提、内存布局、落地与实测
 
+## 许可
+
+GNU Affero General Public License v3.0（AGPL-3.0），全文见 [LICENSE](LICENSE)，与作者另一个项目 qingzhou 使用同一协议。
+
+你可以在遵守 AGPL-3.0 的前提下自由使用、修改、分发本项目；如果你把它作为网络服务对外提供，也必须以同一协议公开对应的源码。
+
 ## 未做
 
 独立地址空间（每任务 PML4 + 切 CR3）、把 shell 整体搬进 ring3、任务槽回收、fd 抽象、文件系统、图形、网络。
