@@ -17,9 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BOOT_WAIT = 7.0
 
 BASE = [
-    "qemu-system-x86_64", "-machine", "pc", "-m", "256M",
+    "qemu-system-x86_64", "-m", "256M",
     "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
-    "-drive", "if=pflash,format=raw,file=%s/OVMF_VARS.fd" % ROOT,
     "-drive", "file=%s/disk.img,format=raw,if=ide,file.locking=off" % ROOT,
 ]
 
@@ -27,7 +26,14 @@ BASE = [
 def run_case(case, keep_image=False):
     img = "/tmp/regress-%s.img" % case["name"]
     shutil.copyfile(os.path.join(ROOT, case.get("image", "fs.img")), img)
-    cmd = BASE + ["-drive", "file=%s,format=raw,if=ide,file.locking=off" % img,
+    varsf = os.path.join(ROOT, "OVMF_VARS.fd")
+    if case.get("machine") == "q35":
+        varsf = os.path.join(ROOT, "OVMF_VARS_Q35.fd")
+        if not os.path.exists(varsf):
+            shutil.copyfile("/usr/share/OVMF/OVMF_VARS_4M.fd", varsf)
+    cmd = BASE + ["-machine", case.get("machine", "pc"),
+                  "-drive", "if=pflash,format=raw,file=%s" % varsf,
+                  "-drive", "file=%s,format=raw,if=ide,file.locking=off" % img,
                   "-serial", "stdio", "-display", "none"]
     cmd += case.get("extra", ["-net", "none"])
 
@@ -36,6 +42,23 @@ def run_case(case, keep_image=False):
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=out,
                          stderr=subprocess.STDOUT, cwd=ROOT)
     time.sleep(BOOT_WAIT)
+    if case.get("via_shell"):
+        deadline = time.time() + 45
+        booted = False
+        while time.time() < deadline:
+            time.sleep(0.4)
+            if not os.path.exists(logf):
+                continue
+            data = open(logf, "rb").read()
+            if b"Shell>" in data:
+                time.sleep(1.0)
+                p.stdin.write(b"fs0:\\EFI\\BOOT\\BOOTX64.EFI\r")
+                p.stdin.flush()
+                booted = True
+                time.sleep(6.0)
+                break
+        if not booted:
+            print("[FAIL] %-18s no uefi shell prompt" % case["name"])
     try:
         for item in case["script"]:
             if isinstance(item, dict):

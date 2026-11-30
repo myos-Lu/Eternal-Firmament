@@ -28,6 +28,7 @@ typedef unsigned char u8;
 #define SYS_NETINFO   25
 #define SYS_PING      26
 #define SYS_ASTINFO   27
+#define SYS_ASTPING   28
 #define SYS_READ_KEY 31
 #define SYS_EXIT     60
 
@@ -69,6 +70,13 @@ struct ts {
 static long sys3(long n, long a, long b, long c) {
     long r;
     __asm__ volatile ("int $0x80" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c) : "memory");
+    return r;
+}
+
+static long sys4(long n, long a, long b, long c, long d) {
+    long r;
+    register long r10 __asm__("r10") = d;
+    __asm__ volatile ("int $0x80" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10) : "memory");
     return r;
 }
 
@@ -142,14 +150,14 @@ static void cpuid_(u32 leaf, u32 *a, u32 *b, u32 *c, u32 *d) {
     __asm__ volatile ("cpuid" : "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d) : "a"(leaf));
 }
 
-#define CMD_COUNT 31
+#define CMD_COUNT 32
 
 static const char kCmdName[CMD_COUNT][10] = {
     "help", "\\h", "ef", "exit",
     "ps", "mem", "uptime", "stat", "sleep", "reboot",
     "calc", "echo", "repeat", "history", "cpu", "bench", "rand",
     "ls", "cat", "write", "mkdir", "rm", "cd", "pwd", "df", "edit", "cp", "mv",
-    "net", "ping", "ast"
+    "net", "ping", "ast", "astping"
 };
 
 static const char kCmdUsage[CMD_COUNT][26] = {
@@ -157,7 +165,7 @@ static const char kCmdUsage[CMD_COUNT][26] = {
     "ps", "mem", "uptime", "stat", "sleep <ms>", "reboot",
     "calc <expr>", "echo <text>", "repeat <n> <cmd>", "history", "cpu", "bench", "rand [max]",
     "ls [path]", "cat <file>", "write [-a] <file> <text>", "mkdir <dir>", "rm [-r] <path>", "cd <dir>", "pwd", "df", "edit <file>",
-    "cp <src> <dst>", "mv <src> <dst>", "net", "ping <a.b.c.d>", "ast"
+    "cp <src> <dst>", "mv <src> <dst>", "net", "ping <a.b.c.d>", "ast", "astping [a.b.c.d]"
 };
 
 static const char kCmdDesc[CMD_COUNT][44] = {
@@ -174,7 +182,7 @@ static const char kCmdDesc[CMD_COUNT][44] = {
     "Show filesystem block usage", "Edit a file (^S save, ^Q quit)",
     "Copy a file", "Rename or move a path",
     "Show network adapter and address", "Send an ICMP echo to an address",
-    "Show AST security layer status"
+    "Show AST security layer status", "Round-trip an ASTS frame over ICMP"
 };
 
 static const unsigned char kCmdGroup[CMD_COUNT] = {
@@ -182,7 +190,7 @@ static const unsigned char kCmdGroup[CMD_COUNT] = {
     2, 2, 2, 2, 2, 2,
     4, 4, 4, 4, 4, 4, 4,
     3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-    4, 4, 4
+    4, 4, 4, 4
 };
 
 static int cmd_lookup(const char *name) {
@@ -959,6 +967,30 @@ static void cmd_ping(int argc, char **argv) {
     }
 }
 
+static void cmd_astping(int argc, char **argv) {
+    struct netinfo ni;
+    long r = sys3(SYS_NETINFO, (long)&ni, 0, 0);
+    if (r < 0) { write_str("astping: no net\r\n"); return; }
+    unsigned int ip = ni.gw;
+    if (argc >= 2) {
+        ip = parse_ip(argv[1]);
+        if (ip == 0xFFFFFFFFu) { write_str("astping: bad address\r\n"); return; }
+    }
+    unsigned long long cyc = 0;
+    r = sys4(SYS_ASTPING, (long)ip, 2, 0x41535431UL, (long)&cyc);
+    write_str("astping ");
+    write_ip(ip);
+    if (r == 0) {
+        write_str(" ok  ASTS over ICMP  level 2 trace 0x41535431  rtt ");
+        write_num((long)cyc);
+        write_str(" cycles\r\n");
+    } else {
+        write_str(" failed (");
+        write_num(-r);
+        write_str(")\r\n");
+    }
+}
+
 static void cmd_ast(void) {
     long r = sys3(SYS_ASTINFO, 0, 0, 0);
     if (r < 0 || !(r & 0x100)) { write_str("ast: layer not ready\r\n"); return; }
@@ -1339,6 +1371,7 @@ static void dispatch(struct shell_ctx *ctx, int argc, char **argv) {
     case 28: cmd_net(); return;
     case 29: cmd_ping(argc, argv); return;
     case 30: cmd_ast(); return;
+    case 31: cmd_astping(argc, argv); return;
     default:
         no_such_cmd("unknown command", argv[0]);
         return;

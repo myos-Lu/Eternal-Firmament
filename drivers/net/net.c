@@ -1,6 +1,7 @@
 #include "efk.h"
 #include "paging.h"
 #include "net.h"
+#include "../../kernel/ast/ast.h"
 
 extern void serial_write(const char *s);
 extern void serial_print_hex(uint64_t val);
@@ -326,6 +327,86 @@ int net_ping(uint32_t ip, uint64_t *cycles) {
                     if (cycles) *cycles = rdtsc() - t0;
                     return 0;
                 }
+            }
+            delay(20000);
+        }
+    }
+    return -1;
+}
+int net_ast_probe(uint32_t ip, uint8_t level, uint32_t trace, uint64_t *cycles) {
+    if (!ready) return -2;
+    if (!gw_ok) {
+        if (arp_lookup(gw_ip) != 0) return -3;
+        gw_ok = 1;
+    }
+
+    struct asts_frame fr;
+    fr.version = ASTS_VERSION;
+    fr.s_flag = 0;
+    fr.level = level;
+    fr.r_flag = 0;
+    fr.trace_id = trace;
+    fr.payload_len = 4;
+    uint8_t pay[4];
+    pay[0] = 0xA5; pay[1] = level; pay[2] = (uint8_t)(trace & 0xFF); pay[3] = 0x5A;
+
+    uint8_t abuf[32];
+    int alen = asts_encode(abuf, (int)sizeof(abuf), &fr, pay);
+    if (alen < 0) return -4;
+
+    uint32_t tot = 20u + 8u + (uint32_t)alen;
+    uint8_t f[160];
+    for (int i = 0; i < 6; i++) f[i] = gw_mac[i];
+    for (int i = 0; i < 6; i++) f[6 + i] = mac_addr[i];
+    f[12] = 0x08; f[13] = 0x00;
+    f[14] = 0x45; f[15] = 0;
+    f[16] = (uint8_t)(tot >> 8); f[17] = (uint8_t)(tot & 0xFF);
+    f[18] = 0; f[19] = 0;
+    f[20] = 0; f[21] = 0;
+    f[22] = 64;
+    f[23] = 1;
+    f[24] = 0; f[25] = 0;
+    f[26] = (uint8_t)(local_ip & 0xFF);
+    f[27] = (uint8_t)((local_ip >> 8) & 0xFF);
+    f[28] = (uint8_t)((local_ip >> 16) & 0xFF);
+    f[29] = (uint8_t)((local_ip >> 24) & 0xFF);
+    f[30] = (uint8_t)(ip & 0xFF);
+    f[31] = (uint8_t)((ip >> 8) & 0xFF);
+    f[32] = (uint8_t)((ip >> 16) & 0xFF);
+    f[33] = (uint8_t)((ip >> 24) & 0xFF);
+    uint16_t ipc = csum16(&f[14], 20);
+    f[24] = (uint8_t)(ipc >> 8); f[25] = (uint8_t)(ipc & 0xFF);
+
+    int ilen = 8 + alen;
+    f[34] = 8; f[35] = 0;
+    f[36] = 0; f[37] = 0;
+    f[38] = 0x45; f[39] = 0x47;
+    f[40] = 0; f[41] = 2;
+    for (int i = 0; i < alen; i++) f[42 + i] = abuf[i];
+    uint16_t icc = csum16(&f[34], ilen);
+    f[36] = (uint8_t)(icc >> 8); f[37] = (uint8_t)(icc & 0xFF);
+
+    uint64_t t0 = rdtsc();
+    uint8_t rbuf[600];
+    for (int t = 0; t < 30; t++) {
+        net_send(f, 14 + (int)tot);
+        for (int k = 0; k < 10; k++) {
+            int n = net_recv(rbuf, 600);
+            if (n >= 42 && rbuf[12] == 0x08 && rbuf[13] == 0x00 && rbuf[23] == 1) {
+                int ihl = (rbuf[14] & 0x0F) * 4;
+                int off = 14 + ihl + 8;
+                if (n < off + alen) continue;
+                if (rbuf[14 + ihl] != 0 || rbuf[14 + ihl + 4] != 0x45 || rbuf[14 + ihl + 5] != 0x47) continue;
+                int same = 1;
+                for (int i = 0; i < alen; i++) if (rbuf[off + i] != abuf[i]) { same = 0; break; }
+                if (!same) continue;
+                struct asts_frame got;
+                const uint8_t *gp = 0;
+                if (asts_decode(&rbuf[off], alen, &got, &gp) != 0) return -5;
+                if (got.level != level || got.trace_id != trace) return -5;
+                if (asts_level_guard(trace, got.level) < 0) return -6;
+                if (cycles) *cycles = rdtsc() - t0;
+                return 0;
             }
             delay(20000);
         }

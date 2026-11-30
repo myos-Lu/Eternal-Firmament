@@ -7,6 +7,23 @@ WIDE = "echo " + "abcdefghij" * 18
 
 CASES = [
     {
+        "name": "ahci",
+        "machine": "q35",
+        "via_shell": True,
+        "script": ["df", "mkdir q35d", "write q35d/a.txt hello-ahci",
+                   "cat q35d/a.txt", "cp q35d/a.txt q35d/b.txt", "ls q35d",
+                   "echo AHCI-OK"],
+        "assert": ["EF-FS: data disk index", "blocks  total 16384",
+                   "hello-ahci", "AHCI-OK"],
+        "settle": 1.2,
+    },
+    {
+        "name": "astping",
+        "script": [("astping", 2.0), ("ast", 1.0)],
+        "assert": ["astping 10.0.2.2 ok  ASTS over ICMP", "ast  ready  suite"],
+        "extra": ["-netdev", "user,id=n0", "-device", "rtl8139,netdev=n0"],
+    },
+    {
         "name": "base",
         "script": [("help", 1.6), ("df", 1.0), ("ls", 1.0), ("ef -a", 2.0)],
         "assert": ["Eternal Firmament OS shell (ring3)", "blocks  total 16384",

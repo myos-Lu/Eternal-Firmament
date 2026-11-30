@@ -11,5 +11,6 @@ void net_mac(uint8_t out[6]);
 uint32_t net_ip(void);
 uint32_t net_gateway(void);
 int net_ping(uint32_t ip, uint64_t *cycles);
+int net_ast_probe(uint32_t ip, uint8_t level, uint32_t trace, uint64_t *cycles);
 
 #endif

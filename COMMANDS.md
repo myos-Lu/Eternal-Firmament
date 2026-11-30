@@ -396,3 +396,4 @@ q35 的第二块 `-drive if=ide` 落在 `ich9-ahci` 的 SATA 端口（设备路�
 | `net` | 显示网卡 MAC、链路状态、本机 IP 与网关 |
 | `ping <a.b.c.d>` | ARP 解析网关后发 ICMP Echo，打印往返周期数 |
 | `ast` | 显示 AST 安全层状态：帧编解码、级别守卫、当前套件 |
+| `astping [a.b.c.d]` | 把 ASTS 帧装进 ICMP 回显载荷发往网关，回收后解码并过级别守卫 |

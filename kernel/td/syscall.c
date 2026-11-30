@@ -229,6 +229,17 @@ void syscall_handler(struct regs *r) {
             r->rax = (uint64_t)rc;
             break;
         }
+        case SYS_ASTPING: {
+            uint64_t cyc = 0;
+            int rc = net_ast_probe((uint32_t)r->rdi, (uint8_t)r->rsi, (uint32_t)r->rdx, &cyc);
+            if (rc == 0 && r->r10) {
+                struct { uint64_t cyc; } o;
+                o.cyc = cyc;
+                copy_out(r->r10, &o, sizeof(o));
+            }
+            r->rax = (uint64_t)rc;
+            break;
+        }
         case SYS_ASTINFO: {
             r->rax = (uint64_t)((ast_ready() ? 0x100u : 0u) | (uint32_t)(ast_last_suite() & 0xFF));
             break;
