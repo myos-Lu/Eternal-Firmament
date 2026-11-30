@@ -26,7 +26,7 @@ typedef unsigned char u8;
 #define SYS_READ_KEY 31
 #define SYS_EXIT     60
 
-#define LINE_MAX   128
+#define LINE_MAX   1024
 #define ARG_MAX    12
 #define HIST_MAX   10
 #define PS_MAX     12
@@ -146,11 +146,11 @@ static const char kCmdName[CMD_COUNT][10] = {
     "ls", "cat", "write", "mkdir", "rm", "cd", "pwd", "df"
 };
 
-static const char kCmdUsage[CMD_COUNT][24] = {
+static const char kCmdUsage[CMD_COUNT][26] = {
     "help", "\\h", "ef [option]", "exit",
     "ps", "mem", "uptime", "stat", "sleep <ms>", "reboot",
     "calc <expr>", "echo <text>", "repeat <n> <cmd>", "history", "cpu", "bench", "rand [max]",
-    "ls [path]", "cat <file>", "write <file> <text>", "mkdir <dir>", "rm <file>", "cd <dir>", "pwd", "df"
+    "ls [path]", "cat <file>", "write [-a] <file> <text>", "mkdir <dir>", "rm <file>", "cd <dir>", "pwd", "df"
 };
 
 static const char kCmdDesc[CMD_COUNT][44] = {
@@ -162,7 +162,7 @@ static const char kCmdDesc[CMD_COUNT][44] = {
     "Run a command n times", "Show last 10 commands",
     "Show CPU vendor and features", "Time a fixed loop with rdtsc",
     "Print a pseudo random number",
-    "List a directory", "Print file contents", "Write text into a file",
+    "List a directory", "Print file contents", "Write text; -a appends to the file",
     "Create a directory", "Remove a file", "Change directory", "Show current path",
     "Show filesystem block usage"
 };
@@ -263,9 +263,9 @@ static void cmd_help(int argc, char **argv) {
         int n = 0;
         line[n++] = ' '; line[n++] = ' ';
         const char *u = kCmdUsage[i];
-        while (*u && n < 29) line[n++] = *u++;
+        while (*u && n < 27) line[n++] = *u++;
         line[n] = 0;
-        write_pad(line, 22);
+        write_pad(line, 27);
         write_str(kCmdDesc[i]);
         write_str("\r\n");
     }
@@ -829,20 +829,29 @@ static void cmd_cat(int argc, char **argv) {
 }
 
 static void cmd_write(int argc, char **argv) {
-    if (argc < 3) { write_str("usage: write <file> <text>\r\n"); return; }
+    int base = 1;
+    int append = 0;
+    if (argc >= 2 && str_eq(argv[1], "-a")) { append = 1; base = 2; }
+    if (argc < base + 2) {
+        write_str("usage: write [-a] <file> <text>\r\n");
+        return;
+    }
 
-    char text[128];
+    char text[LINE_MAX];
     int n = 0;
-    for (int i = 2; i < argc; i++) {
-        if (i > 2 && n < 126) text[n++] = ' ';
+    for (int i = base + 1; i < argc; i++) {
+        if (i > base + 1 && n < LINE_MAX - 2) text[n++] = ' ';
         const char *a = argv[i];
-        while (*a && n < 126) text[n++] = *a++;
+        while (*a && n < LINE_MAX - 2) text[n++] = *a++;
     }
     text[n++] = '\n';
     text[n] = 0;
 
-    long fd = sys3(SYS_OPEN, (long)argv[1], 1 | 2 | 4, 0);
-    if (fd < 0) { write_str("write: cannot create "); write_str(argv[1]); write_str("\r\n"); return; }
+    int flags = append ? (1 | 2) : (1 | 2 | 4);
+    long fd = sys3(SYS_OPEN, (long)argv[base], flags, 0);
+    if (fd < 0) { write_str("write: cannot create "); write_str(argv[base]); write_str("\r\n"); return; }
+
+    if (append) sys3(SYS_LSEEK, fd, 0, 2);
 
     long w = sys3(SYS_WRITE_FILE, fd, (long)text, n);
     sys3(SYS_CLOSE, fd, 0, 0);
@@ -851,7 +860,7 @@ static void cmd_write(int argc, char **argv) {
     write_str("wrote ");
     write_num(w);
     write_str(" bytes to ");
-    write_str(argv[1]);
+    write_str(argv[base]);
     write_str("\r\n");
 }
 

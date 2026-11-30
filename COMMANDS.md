@@ -17,8 +17,9 @@ v3 的 shell 只有一句 `str_eq(line, "ef -v")`，整行必须一字不差才�
 objcopy 出来的扁平二进制里它会跑到已映射页之外，一调用就是 `#PF`。
 字符串表加下标分派没有这个问题，而且命令清单只有一处定义，`help` 屏和补全都读它。
 
-历史命令存 `struct shell_ctx { char hist[10][128]; int hcount, hnext; }`，整块放在
-`main()` 的栈上。原因同 v2：扁平二进制里没有 `.bss`，任何静态可写变量都不存在。
+历史命令存 `struct shell_ctx { char hist[10][1024]; int hcount, hnext; }`（v10 起每槽 1024 B，
+整块约 10 KiB），整块放在 `main()` 的栈上。原因同 v2：扁平二进制里没有 `.bss`，
+任何静态可写变量都不存在。
 
 ## 二、可输入的命令
 
@@ -43,7 +44,7 @@ objcopy 出来的扁平二进制里它会跑到已映射页之外，一调用就
 | `rand` | `rand [max]` | `rdtsc` 播种的线性同余，给 max 则取模 |
 | `ls` | `ls [path]` | 列目录 |
 | `cat` | `cat <file>` | 打印文件内容 |
-| `write` | `write <file> <text>` | 写文件（覆盖） |
+| `write` | `write [-a] <file> <text>` | 写文件，默认覆盖；`-a` 追加到文件尾 |
 | `mkdir` | `mkdir <dir>` | 建目录 |
 | `rm` | `rm <file>` | 删文件 |
 | `cd` | `cd <dir>` | 切目录 |
@@ -108,6 +109,36 @@ ef: type 'help' for 25 commands
 ef: unknown command 'xyzzy'
 ef: type 'help' for 25 commands
 ```
+
+## 二点二、把 128 B 换成 4 KiB
+
+这一步只动 shell，不动 FS：`LINE_MAX 128 → 1024`，`write` 增加 `-a` 走
+`SYS_LSEEK(fd, 0, SEEK_END)` 后接 `SYS_WRITE_FILE`。`efs.c` 的 `write_raw` 本来就按
+逻辑块号循环 `map_block`，多块写不需要改内核。
+
+实测（`/tmp/w.log`，70 次追加 × 59 B）：
+
+```
+ef> df                      → blocks used 68
+ef> write -a big.txt L00 …  → 70 行追加，每行 59 B
+ef> df                      → blocks used 70（+2 块：4130 B 占两块）
+ef> write s.txt hello
+ef> write s.txt world       → cat s.txt 只剩 world（覆盖生效）
+```
+
+镜像侧核对：
+
+```
+$ efstool get t.img /big.txt out.txt   → 4130 bytes
+$ md5sum big_src.txt out.txt            → 997167d6…，两文件相同
+```
+
+覆盖写、追加写、冷启动持久化（重启后 `cat big.txt` 与源文件逐字节一致）均通过；
+`df` 的 inode 只随文件数增加，块数按 ⌈size/4096⌉ 增长。
+
+两个副作用要知道：历史环从 10×128 变成 10×1024，`shell_ctx` 涨到约 10 KiB，仍在
+64 KiB 用户栈内；单行 1 KiB 在 40 列终端里会折成二十多行，回显很吵，折行/滚动策略
+留到编辑器阶段一起做。
 
 ## 二点五、行编辑
 
@@ -268,7 +299,7 @@ v7 改成两个固定预算：
 | 用户栈 | 16 页（64 KiB） | `0x800000` 往下 |
 
 代码区按 `max(blob 大小, 16 页)` 映射，多出来的页零填充且只读，留给后续长个子的
-`.text` / `.rodata`；栈扩到 64 KiB，`shell_ctx`（历史 1280 字节 + kill 环 384 字节）
+`.text` / `.rodata`；栈扩到 64 KiB，`shell_ctx`（历史 10 KiB + kill 环 384 字节）
 和 `repeat` 的递归调用都宽裕了。
 
 顺带补了**退出回收**：`reap_dead_tasks()` 遇到 `is_user` 的任务先调
@@ -290,7 +321,7 @@ super 在第 0 块、inode 位图 1、块位图 2、inode 表 3 起、数据区 
 | --- | --- |
 | `ls [path]` | 列目录，缺省列当前目录 |
 | `cat <file>` | 打印文件内容 |
-| `write <file> <text>` | 写入（覆盖），自动补换行 |
+| `write [-a] <file> <text>` | 写入（覆盖）或追加（`-a`），自动补换行；单次受行缓冲 1024 B 约束 |
 | `mkdir <dir>` | 建目录 |
 | `rm <file>` | 删文件（目录拒绝） |
 | `cd <dir>` | 切目录，支持 `.` `..` 与绝对路径 |
@@ -354,6 +385,6 @@ q35 的第二块 `-drive if=ide` 落在 `ich9-ahci` 的 SATA 端口（设备路�
 - 引号与转义：`echo "a  b"` 会被切成两个参数；
 - 管道、重定向、`&&`；
 - Tab 只补命令名，参数位置（比如路径）没有补全；
-- 没有多行缓冲区与横向滚动区：命令一长就只能靠 128 字符截断；
+- 没有多行缓冲区与横向滚动区：单行上限 1024 B，超出就截断；
 - kill 环只有 6 槽、每槽 64 字符，超出就截断；
 - 没有正则式搜索历史（`Ctrl-R` 那类）。
