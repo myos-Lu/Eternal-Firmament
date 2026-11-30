@@ -137,20 +137,20 @@ static void cpuid_(u32 leaf, u32 *a, u32 *b, u32 *c, u32 *d) {
     __asm__ volatile ("cpuid" : "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d) : "a"(leaf));
 }
 
-#define CMD_COUNT 25
+#define CMD_COUNT 26
 
 static const char kCmdName[CMD_COUNT][10] = {
     "help", "\\h", "ef", "exit",
     "ps", "mem", "uptime", "stat", "sleep", "reboot",
     "calc", "echo", "repeat", "history", "cpu", "bench", "rand",
-    "ls", "cat", "write", "mkdir", "rm", "cd", "pwd", "df"
+    "ls", "cat", "write", "mkdir", "rm", "cd", "pwd", "df", "edit"
 };
 
 static const char kCmdUsage[CMD_COUNT][26] = {
     "help", "\\h", "ef [option]", "exit",
     "ps", "mem", "uptime", "stat", "sleep <ms>", "reboot",
     "calc <expr>", "echo <text>", "repeat <n> <cmd>", "history", "cpu", "bench", "rand [max]",
-    "ls [path]", "cat <file>", "write [-a] <file> <text>", "mkdir <dir>", "rm <file>", "cd <dir>", "pwd", "df"
+    "ls [path]", "cat <file>", "write [-a] <file> <text>", "mkdir <dir>", "rm <file>", "cd <dir>", "pwd", "df", "edit <file>"
 };
 
 static const char kCmdDesc[CMD_COUNT][44] = {
@@ -164,14 +164,14 @@ static const char kCmdDesc[CMD_COUNT][44] = {
     "Print a pseudo random number",
     "List a directory", "Print file contents", "Write text; -a appends to the file",
     "Create a directory", "Remove a file", "Change directory", "Show current path",
-    "Show filesystem block usage"
+    "Show filesystem block usage", "Edit a file (^S save, ^Q quit)"
 };
 
 static const unsigned char kCmdGroup[CMD_COUNT] = {
     1, 1, 1, 1,
     2, 2, 2, 2, 2, 2,
     4, 4, 4, 4, 4, 4, 4,
-    3, 3, 3, 3, 3, 3, 3, 3
+    3, 3, 3, 3, 3, 3, 3, 3, 3
 };
 
 static int cmd_lookup(const char *name) {
@@ -864,6 +864,216 @@ static void cmd_write(int argc, char **argv) {
     write_str("\r\n");
 }
 
+
+#define ED_MAX   4096
+#define ED_ROWS  18
+#define ED_COLS  38
+
+static int ed_line_start(const char *b, int pos) {
+    while (pos > 0 && b[pos - 1] != '\n') pos--;
+    return pos;
+}
+
+static int ed_line_no(const char *b, int pos) {
+    int n = 1;
+    for (int i = 0; i < pos; i++) if (b[i] == '\n') n++;
+    return n;
+}
+
+static int ed_line_end(const char *b, int len, int start) {
+    int i = start;
+    while (i < len && b[i] != '\n') i++;
+    return i;
+}
+
+static void ed_cup(int row, int col) {
+    write_str("\x1b[");
+    write_num((long)row);
+    write_str(";");
+    write_num((long)col);
+    write_str("H");
+}
+
+static void ed_render(char *b, int len, int pos, int *top, int *hsc,
+                      const char *name, int dirty) {
+    int lstart = ed_line_start(b, pos);
+    int line = ed_line_no(b, pos);
+
+    if (lstart < *top) *top = lstart;
+    int rows = 0;
+    int t = *top;
+    while (t < lstart) {
+        int e = ed_line_end(b, len, t);
+        t = (e < len) ? e + 1 : len;
+        rows++;
+    }
+    if (rows >= ED_ROWS) {
+        while (rows >= ED_ROWS) {
+            int e = ed_line_end(b, len, *top);
+            int nt = (e < len) ? e + 1 : len;
+            int dd = nt - *top;
+            *top = nt;
+            rows--;
+            (void)dd;
+        }
+    }
+
+    int col = pos - lstart;
+    if (col < *hsc) *hsc = col;
+    if (col >= *hsc + ED_COLS) *hsc = col - ED_COLS + 1;
+
+    write_str("\x1b[2J\x1b[H");
+    ed_cup(1, 1);
+    write_str(" edit ");
+    write_str(name);
+    write_str(dirty ? " *" : "");
+
+    int row = 2;
+    int i = *top;
+    while (row < 2 + ED_ROWS && i <= len) {
+        ed_cup(row, 1);
+        int e = ed_line_end(b, len, i);
+        int from = i + *hsc;
+        if (from > e) from = e;
+        int to = e;
+        if (to > i + *hsc + ED_COLS) to = i + *hsc + ED_COLS;
+        for (int k = from; k < to; k++) write_char(b[k]);
+        if (to < e) write_str("~");
+        if (e >= len) break;
+        i = e + 1;
+        row++;
+    }
+    while (row < 2 + ED_ROWS) { ed_cup(row, 1); write_str("~"); row++; }
+
+    ed_cup(1 + ED_ROWS, 1);
+    write_str("L");
+    write_num((long)line);
+    write_str(" C");
+    write_num((long)(col + 1));
+    write_str("  ");
+    write_num((long)len);
+    write_str(" B  ^S save  ^Q quit");
+
+    ed_cup(2 + rows, 1 + col - *hsc);
+}
+
+static void cmd_edit(int argc, char **argv) {
+    if (argc < 2) { write_str("usage: edit <file>\r\n"); return; }
+
+    char b[ED_MAX];
+    int len = 0;
+    long fd = sys3(SYS_OPEN, (long)argv[1], 0, 0);
+    if (fd >= 0) {
+        char tmp[512];
+        while (1) {
+            long n = sys3(SYS_READ, fd, (long)tmp, 512);
+            if (n <= 0) break;
+            for (int i = 0; i < n && len < ED_MAX - 1; i++) b[len++] = tmp[i];
+        }
+        sys3(SYS_CLOSE, fd, 0, 0);
+    }
+
+    int pos = 0, top = 0, hsc = 0, dirty = 0;
+    int quit_armed = 0;
+
+    write_str("\x1b[2J\x1b[H");
+    ed_render(b, len, pos, &top, &hsc, argv[1], dirty);
+
+    while (1) {
+        char c = read_char();
+        if (c == 0x1B) {
+            char a = read_char();
+            char d = read_char();
+            if (a != '[') continue;
+            int lstart = ed_line_start(b, pos);
+            int e = ed_line_end(b, len, lstart);
+            if (d == 'A' && lstart > 0) {
+                int p = ed_line_start(b, lstart - 1);
+                int pe = ed_line_end(b, len, p);
+                int col = pos - lstart;
+                int nc = p + (col <= pe - p ? col : pe - p);
+                pos = nc;
+            } else if (d == 'B' && e < len) {
+                int p = e + 1;
+                int pe = ed_line_end(b, len, p);
+                int col = pos - lstart;
+                pos = p + (col <= pe - p ? col : pe - p);
+            } else if (d == 'C' && pos < len) {
+                pos++;
+            } else if (d == 'D' && pos > 0) {
+                pos--;
+            } else if (d == 'H') {
+                pos = lstart;
+            } else if (d == 'F') {
+                pos = e;
+            } else if (d == '3') {
+                read_char();
+                if (pos < len) {
+                    for (int i = pos; i < len - 1; i++) b[i] = b[i + 1];
+                    len--;
+                    dirty = 1;
+                }
+            }
+        } else if (c == 0x13) {
+            long ofd = sys3(SYS_OPEN, (long)argv[1], 1 | 2 | 4, 0);
+            if (ofd < 0) {
+                write_str("\x1b[2J\x1b[Hcannot open for write; press any key");
+                read_char();
+                continue;
+            }
+            long w = 0;
+            if (len > 0) w = sys3(SYS_WRITE_FILE, ofd, (long)b, len);
+            sys3(SYS_CLOSE, ofd, 0, 0);
+            sys3(SYS_SYNC, 0, 0, 0);
+            if (w < 0) {
+                write_str("\x1b[2J\x1b[Hwrite failed; press any key");
+                read_char();
+            } else {
+                dirty = 0;
+            }
+        } else if (c == 0x11) {
+            if (dirty && !quit_armed) {
+                quit_armed = 1;
+                ed_cup(1 + ED_ROWS, 1);
+                write_str("unsaved, ^Q again to discard ");
+                continue;
+            }
+            break;
+        } else if (c == 0x0C) {
+        } else if (c == '\r' || c == '\n') {
+            if (len < ED_MAX - 1) {
+                for (int i = len; i > pos; i--) b[i] = b[i - 1];
+                b[pos] = '\n';
+                len++;
+                pos++;
+                dirty = 1;
+            }
+        } else if (c == '\b' || c == 0x7F) {
+            if (pos > 0) {
+                for (int i = pos - 1; i < len - 1; i++) b[i] = b[i + 1];
+                len--;
+                pos--;
+                dirty = 1;
+            }
+        } else if (c >= ' ' && c < 0x7F) {
+            if (len < ED_MAX - 1) {
+                for (int i = len; i > pos; i--) b[i] = b[i - 1];
+                b[pos] = c;
+                len++;
+                pos++;
+                dirty = 1;
+            }
+        }
+        quit_armed = 0;
+        ed_render(b, len, pos, &top, &hsc, argv[1], dirty);
+    }
+
+    write_str("\x1b[2J\x1b[H");
+    write_str(dirty ? "edit: quit without saving\r\n" : "edit: saved ");
+    write_str(argv[1]);
+    write_str("\r\n");
+}
+
 static void dispatch(struct shell_ctx *ctx, int argc, char **argv) {
     if (argc == 0) return;
 
@@ -899,18 +1109,31 @@ static void dispatch(struct shell_ctx *ctx, int argc, char **argv) {
     case 22: cmd_cd(argc, argv); return;
     case 23: cmd_pwd(); return;
     case 24: cmd_df(); return;
+    case 25: cmd_edit(argc, argv); return;
     default:
         no_such_cmd("unknown command", argv[0]);
         return;
     }
 }
 
+#define ECHO_W 30
+
 static void redraw(const char *line, int len, int cur) {
     write_str("\r");
     write_str("\x1b[K");
     write_str("ef> ");
-    write_str(line);
-    int back = len - cur;
+
+    int start = 0;
+    if (cur > ECHO_W - 6) start = cur - (ECHO_W - 6);
+    int end = start + ECHO_W;
+    if (end > len) end = len;
+
+    if (start > 0) write_char('<');
+    for (int i = start; i < end; i++) write_char(line[i]);
+    if (end < len) write_char('>');
+
+    int back = end - cur;
+    if (end < len) back++;
     if (back > 0) {
         write_str("\x1b[");
         write_num((long)back);
@@ -1161,7 +1384,8 @@ void _start(void) {
             } else if (c == '\b' || c == 0x7F) {
                 if (cur > 0) {
                     del_at(cmd, &len, &cur, cur - 1);
-                    redraw(cmd, len, cur);
+                    if (cur == len && len < ECHO_W) write_str("\b\x1b[K");
+                    else redraw(cmd, len, cur);
                 }
             } else if (c >= ' ' && len < LINE_MAX - 1) {
                 for (int i = len; i > cur; i--) cmd[i] = cmd[i - 1];
