@@ -12,5 +12,13 @@ uint32_t net_ip(void);
 uint32_t net_gateway(void);
 int net_ping(uint32_t ip, uint64_t *cycles);
 int net_ast_probe(uint32_t ip, uint8_t level, uint32_t trace, uint64_t *cycles);
+int net_udp_send(uint32_t ip, uint16_t sport, uint16_t dport, const uint8_t *data, int len);
+int net_udp_recv(uint16_t port, uint8_t *out, int max, int tries);
+int net_dns_a(const char *name, uint32_t *out_ip);
+int net_tcp_connect(uint32_t ip, uint16_t port);
+int net_tcp_send(const uint8_t *data, int len);
+int net_tcp_recv(uint8_t *out, int max, int tries);
+int net_tcp_close(void);
+int net_http_get(uint32_t ip, uint16_t port, const char *host, const char *path, char *out, int max, int *status);
 
 #endif

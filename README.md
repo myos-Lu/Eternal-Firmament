@@ -47,8 +47,8 @@ users/public/    用户态 shell（ring3）、最小探针程序与构建脚本
 
 - **启动**：UEFI 拿内存图 → 位图分配器 → 建自己的 GDT/IDT → 4KB 恒等映射 0–4GB → 装 CR3 → 跳内核。
 - **调度器**：每个任务有一根"光柱"（`pillar_height`，基准 10、范围 0–20）。升级来源有配额桶（回应 5 / 公平 4 / 睡眠 1），用 `grant_stack` 记来源标签、LIFO 回收，`10 - dip_levels + Σstanding == height` 是硬不变量；降级只有一条路径，升级后有 100 滴答保护期。
-- **用户态**：GDT 16 项含 `0x1B/0x23/0x28(TSS)`；用户代码 0x400000 只读、栈 0x7FC000–0x800000 可写；syscall 走 `int $0x80`（`1 write` / `31 read_key` / `60 exit`）；异常按 `cs & 3` 分流，CPL3 一律杀任务。
-- **ring3 shell**：31 条命令（`help` / `ef [option]` / 文件与工具命令），行编辑、历史、Tab 补全，全部经 syscall 完成；用户程序内无静态变量（`.bss` 不在扁平二进制里）。
+- **用户态**：GDT 16 项含 `0x1B/0x23/0x28(TSS)`；用户代码 0x400000 只读、栈 0x7FC000–0x800000 可写；syscall 走 `int $0x80`（`1 write` / `31 read_key` / `60 exit`，另有 dns/udp/http/time/gui 等）；异常按 `cs & 3` 分流，CPL3 一律杀任务。
+- **ring3 shell**：36 条命令（`help` / `ef [option]` / 文件与工具命令），行编辑、历史、Tab 补全，全部经 syscall 完成；用户程序内无静态变量（`.bss` 不在扁平二进制里）。
 - **网络**：PCI 枚举 + RTL8139 驱动（IO BAR、DMA 收发环），ARP 与 ICMP 数据面；内核 `net_ping` 经 syscall 暴露为 `ping`，`net` 显示 MAC/IP/链路。
 - **磁盘**：ATA PIO（pc / PIIX）与 AHCI（q35 / SATA，DMA 块读写）双路径；EF-FS 在两种机器形态上都能挂载、读写，`df` 均为 16384 块。
 - **AST 安全层**：`astping` 把 ASTS 帧装进 ICMP 回显载荷真实往返网关，解码后过级别守卫；ASTS 12 字节大端帧头（v1 / S / Lvl / R / Trace / Length）编解码、敏感级别单调守卫（只升不降）、按 CPU 负载 / RTT / 丢包率选择 AES-256-GCM、CHACHA20-POLY1305、AES-128-GCM；TLS 1.3 / eBPF / TPM / SmartNIC 不在本内核覆盖范围内（详见 `AST-NOTES.md`）。

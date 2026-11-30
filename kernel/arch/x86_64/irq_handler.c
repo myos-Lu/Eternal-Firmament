@@ -5,6 +5,12 @@ static void outb(unsigned short port, unsigned char val) {
     __asm__ volatile ("outb %0, %1" : : "a"(val), "Nd"(port));
 }
 
+static unsigned char inb8(unsigned short port) {
+    unsigned char v;
+    __asm__ volatile ("inb %1, %0" : "=a"(v) : "Nd"(port));
+    return v;
+}
+
 extern void mmu_page_fault_handler(uint64_t fault_addr, uint64_t error_code);
 
 static void kill_user_task(struct regs *r, uint64_t vector) {
@@ -21,10 +27,13 @@ void isr_handler(struct regs *r) {
         extern void serial_input_poll(void);
         extern void wm_tick(void);
         static unsigned wm_div;
+        static unsigned idle;
         serial_input_poll();
         sched_tick(r);
+        unsigned char lsr = inb8(0x3FD);
+        if ((lsr & 0x01) || !(lsr & 0x40)) idle = 0; else idle++;
         wm_div++;
-        if ((wm_div % 6u) == 0) wm_tick();
+        if ((wm_div % 12u) == 0 && idle > 600) wm_tick();
         outb(0x20, 0x20);
         return;
     }

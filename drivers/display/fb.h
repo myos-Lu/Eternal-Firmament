@@ -40,4 +40,7 @@ int term_cols(void);
 int term_rows(void);
 struct fb_surface *term_surface(void);
 
+unsigned char term_cell(int r, int c);
+int term_cols_now(void);
+int term_rows_now(void);
 #endif

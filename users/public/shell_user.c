@@ -29,6 +29,11 @@ typedef unsigned char u8;
 #define SYS_PING      26
 #define SYS_ASTINFO   27
 #define SYS_ASTPING   28
+#define SYS_DNS       29
+#define SYS_UDP       30
+#define SYS_HTTP      33
+#define SYS_TIME      34
+#define SYS_GUI       36
 #define SYS_READ_KEY 31
 #define SYS_EXIT     60
 
@@ -150,14 +155,14 @@ static void cpuid_(u32 leaf, u32 *a, u32 *b, u32 *c, u32 *d) {
     __asm__ volatile ("cpuid" : "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d) : "a"(leaf));
 }
 
-#define CMD_COUNT 32
+#define CMD_COUNT 36
 
 static const char kCmdName[CMD_COUNT][10] = {
     "help", "\\h", "ef", "exit",
     "ps", "mem", "uptime", "stat", "sleep", "reboot",
     "calc", "echo", "repeat", "history", "cpu", "bench", "rand",
     "ls", "cat", "write", "mkdir", "rm", "cd", "pwd", "df", "edit", "cp", "mv",
-    "net", "ping", "ast", "astping"
+    "net", "ping", "ast", "astping", "dns", "udp" , "http", "gui"
 };
 
 static const char kCmdUsage[CMD_COUNT][26] = {
@@ -165,7 +170,7 @@ static const char kCmdUsage[CMD_COUNT][26] = {
     "ps", "mem", "uptime", "stat", "sleep <ms>", "reboot",
     "calc <expr>", "echo <text>", "repeat <n> <cmd>", "history", "cpu", "bench", "rand [max]",
     "ls [path]", "cat <file>", "write [-a] <file> <text>", "mkdir <dir>", "rm [-r] <path>", "cd <dir>", "pwd", "df", "edit <file>",
-    "cp <src> <dst>", "mv <src> <dst>", "net", "ping <a.b.c.d>", "ast", "astping [a.b.c.d]"
+    "cp <src> <dst>", "mv <src> <dst>", "net", "ping <a.b.c.d>", "ast", "astping [a.b.c.d]", "dns <name>", "udp <ip> <port> <text>", "http <host> [path]", "gui"
 };
 
 static const char kCmdDesc[CMD_COUNT][44] = {
@@ -182,15 +187,15 @@ static const char kCmdDesc[CMD_COUNT][44] = {
     "Show filesystem block usage", "Edit a file (^S save, ^Q quit)",
     "Copy a file", "Rename or move a path",
     "Show network adapter and address", "Send an ICMP echo to an address",
-    "Show AST security layer status", "Round-trip an ASTS frame over ICMP"
+    "Show AST security layer status", "Round-trip an ASTS frame over ICMP", "Resolve a host name over UDP", "Send UDP and print the echo", "Fetch a page over TCP/HTTP", "Repaint the composited desktop"
 };
 
 static const unsigned char kCmdGroup[CMD_COUNT] = {
     1, 1, 1, 1,
     2, 2, 2, 2, 2, 2,
-    4, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 4, 4, 4, 4, 3,
     3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-    4, 4, 4, 4
+    4, 4, 4, 4, 4, 4, 4
 };
 
 static int cmd_lookup(const char *name) {
@@ -314,7 +319,10 @@ static void ef_version(void) {
     write_str("Eternal Firmament OS v0.1 (ring3)\r\n");
 }
 
+static void cmd_rtc_line(void);
+
 static void ef_usage(void) {
+    cmd_rtc_line();
     write_str("usage: ef [option]\r\n");
     write_str("  -v  version string\r\n");
     write_str("  -h  this help\r\n");
@@ -967,6 +975,122 @@ static void cmd_ping(int argc, char **argv) {
     }
 }
 
+static void cmd_udp(int argc, char **argv) {
+    if (argc < 4) { write_str("usage: udp <ip> <port> <text>\r\n"); return; }
+    unsigned int ip = parse_ip(argv[1]);
+    if (ip == 0xFFFFFFFFu) { write_str("udp: bad address\r\n"); return; }
+    int port = 0;
+    const char *p = argv[2];
+    while (*p >= '0' && *p <= '9') { port = port * 10 + (*p - '0'); p++; }
+    if (port <= 0 || port > 65535) { write_str("udp: bad port\r\n"); return; }
+    struct { unsigned int ip; unsigned short port; unsigned short len; char text[64]; } u;
+    u.ip = ip; u.port = (unsigned short)port;
+    int n = 0;
+    for (int i = 3; i < argc; i++) {
+        if (i > 3 && n < 63) u.text[n++] = ' ';
+        const char *a = argv[i];
+        while (*a && n < 63) u.text[n++] = *a++;
+    }
+    u.len = (unsigned short)n;
+    long r = sys3(SYS_UDP, (long)&u, 0, 0);
+    if (r < 0) { write_str("udp: no reply ("); write_num(-r); write_str(")\r\n"); return; }
+    write_str("udp reply ");
+    u.text[u.len < 63 ? u.len : 63] = 0;
+    write_str(u.text);
+    write_str("\r\n");
+}
+
+static void two(int v) {
+    if (v < 10) write_str("0");
+    write_num(v);
+}
+
+static void cmd_rtc_line(void) {
+    struct { unsigned char sec, min, hour, day, month, year, wday; } t;
+    if (sys3(SYS_TIME, (long)&t, 0, 0) != 0) return;
+    write_str("  rtc  ");
+    two(t.hour); write_str(":"); two(t.min); write_str(":"); two(t.sec);
+    write_str("  ");
+    write_str("20"); two(t.year); write_str("-"); two(t.month); write_str("-"); two(t.day);
+    write_str("\r\n");
+}
+
+static void cmd_date(int argc, char **argv) {
+    struct { unsigned char sec, min, hour, day, month, year, wday; } t;
+    if (sys3(SYS_TIME, (long)&t, 0, 0) != 0) { write_str("date: rtc error\r\n"); return; }
+    write_str("20");
+    two(t.year);
+    write_str("-"); two(t.month); write_str("-"); two(t.day);
+    write_str(" "); two(t.hour); write_str(":"); two(t.min); write_str(":"); two(t.sec);
+    write_str("\r\n");
+}
+
+static void cmd_gui(int argc, char **argv) {
+    (void)argc; (void)argv;
+    long g = sys3(SYS_GUI, 0, 0, 0);
+    write_str("gui: rc ");
+    write_num(g);
+    write_str("\r\n");
+}
+
+static void cmd_http(int argc, char **argv) {
+    if (argc < 2) { write_str("usage: http <host> [path]\r\n"); return; }
+    char hn[48];
+    int port = 80;
+    int k = 0;
+    while (argv[1][k] && k < 47) {
+        if (argv[1][k] == ':') {
+            port = 0; k++;
+            while (argv[1][k] >= '0' && argv[1][k] <= '9') { port = port * 10 + (argv[1][k] - '0'); k++; }
+            break;
+        }
+        hn[k] = argv[1][k]; k++;
+    }
+    hn[k] = 0;
+    unsigned int ip = parse_ip(hn);
+    if (ip == 0xFFFFFFFFu) {
+        if (sys3(SYS_DNS, (long)hn, (long)&ip, 0) != 0) {
+            write_str("http: dns failed\r\n"); return;
+        }
+    }
+    struct { unsigned int ip; unsigned short port; unsigned short pad; char host[48]; char path[64]; } q;
+    struct { int status; int len; char body[512]; } o;
+    q.ip = ip; q.port = (unsigned short)port; q.pad = 0;
+    for (int i = 0; i < 47; i++) {
+        q.host[i] = hn[i];
+        if (!q.host[i]) break;
+    }
+    const char *p = argc > 2 ? argv[2] : "/";
+    int n = 0;
+    while (p[n] && n < 63) { q.path[n] = p[n]; n++; }
+    q.path[n] = 0;
+    long r = sys3(SYS_HTTP, (long)&q, (long)&o, 0);
+    write_str("http ");
+    write_str(argv[1]);
+    if (r < 0) { write_str(" failed ("); write_num(-r); write_str(")\r\n"); return; }
+    write_str(" status "); write_num(o.status);
+    write_str(" body "); write_num(o.len); write_str(" bytes\r\n");
+    write_str(o.body);
+    write_str("\r\n");
+}
+
+static void cmd_dns(int argc, char **argv) {
+    if (argc < 2) { write_str("usage: dns <name>\r\n"); return; }
+    unsigned int ip = 0;
+    long r = sys3(SYS_DNS, (long)argv[1], (long)&ip, 0);
+    write_str("dns ");
+    write_str(argv[1]);
+    if (r == 0) {
+        write_str(" -> ");
+        write_ip(ip);
+        write_str("\r\n");
+    } else {
+        write_str(" failed (");
+        write_num(-r);
+        write_str(")\r\n");
+    }
+}
+
 static void cmd_astping(int argc, char **argv) {
     struct netinfo ni;
     long r = sys3(SYS_NETINFO, (long)&ni, 0, 0);
@@ -1372,6 +1496,10 @@ static void dispatch(struct shell_ctx *ctx, int argc, char **argv) {
     case 29: cmd_ping(argc, argv); return;
     case 30: cmd_ast(); return;
     case 31: cmd_astping(argc, argv); return;
+    case 32: cmd_dns(argc, argv); return;
+    case 33: cmd_udp(argc, argv); return;
+    case 34: cmd_http(argc, argv); return;
+    case 35: cmd_gui(argc, argv); return;
     default:
         no_such_cmd("unknown command", argv[0]);
         return;

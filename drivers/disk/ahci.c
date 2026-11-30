@@ -107,17 +107,28 @@ static uint8_t *ahci_clb;
 static uint8_t *ahci_fis;
 static uint8_t *ahci_ctab;
 static uint8_t *ahci_data;
+static uint8_t *port_clb[32];
+static uint8_t *port_fis[32];
+static uint8_t *port_ctab[32];
+static uint8_t *port_data[32];
 
 static int ahci_setup_port(int p) {
     uint32_t base = 0x100 + 0x80 * (uint32_t)p;
 
+    if (port_clb[p]) {
+        ahci_clb = port_clb[p]; ahci_fis = port_fis[p];
+        ahci_ctab = port_ctab[p]; ahci_data = port_data[p];
+        return 0;
+    }
     ahci_clb = (uint8_t *)(uintptr_t)pmm_alloc_page();
     ahci_fis = (uint8_t *)(uintptr_t)pmm_alloc_page();
     ahci_ctab = (uint8_t *)(uintptr_t)pmm_alloc_page();
     ahci_data = (uint8_t *)(uintptr_t)pmm_alloc_page();
+    port_clb[p] = ahci_clb; port_fis[p] = ahci_fis;
+    port_ctab[p] = ahci_ctab; port_data[p] = ahci_data;
 
     reg_wr(base + 0x18, 0);
-    for (int i = 0; i < 100000 && (reg_rd(base + 0x18) & 0x8000u); i++) delay(10);
+    for (int i = 0; i < 2000 && (reg_rd(base + 0x18) & 0x8000u); i++) delay(10);
     reg_wr(base + 0x08, (uint32_t)(uintptr_t)ahci_fis);
     reg_wr(base + 0x0C, 0);
     reg_wr(base + 0x00, (uint32_t)(uintptr_t)ahci_clb);
@@ -125,8 +136,8 @@ static int ahci_setup_port(int p) {
     reg_wr(base + 0x38, 0);
     reg_wr(base + 0x10, 0xFFFFFFFFu);
     reg_wr(base + 0x18, 0x11);
-    for (int i = 0; i < 100000 && !(reg_rd(base + 0x18) & 0x01u); i++) delay(10);
-    for (int i = 0; i < 100000 && !(reg_rd(base + 0x18) & 0x10u); i++) delay(10);
+    for (int i = 0; i < 2000 && !(reg_rd(base + 0x18) & 0x01u); i++) delay(10);
+    for (int i = 0; i < 2000 && !(reg_rd(base + 0x18) & 0x10u); i++) delay(10);
     return ((reg_rd(base + 0x18) & 0x11u) == 0x11u) ? 0 : -1;
 }
 
@@ -172,7 +183,7 @@ static int ahci_rw(int p, uint32_t lba, uint32_t count, uint8_t *out, int write)
     cmd[3] = 0;
 
     reg_wr(base + 0x38, 1);
-    for (int i = 0; i < 200000 && (reg_rd(base + 0x38) & 1u); i++) delay(10);
+    for (int i = 0; i < 20000 && (reg_rd(base + 0x38) & 1u); i++) delay(10);
     if (reg_rd(base + 0x38) & 1u) { ahci_last_err = 2; return -2; }
 
     uint32_t tfd = reg_rd(base + 0x20);

@@ -18,14 +18,14 @@ AST_DIR       = kernel/ast
 DRIVERS_DIR   = drivers
 GFX_DIR       = kernel/gfx
 
-CFLAGS   = -nostdlib -ffreestanding -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -fno-stack-protector -fno-pic -fno-pie -O0 -g -Wall -I$(KERNEL_INC) -I$(TD_DIR) -I$(MM_PMM_DIR) -I$(MM_PAGING_DIR) -I$(KEYBOARD_DIR) -I$(DISK_DIR) -I$(FS_DIR) -I$(NET_DIR) -I$(AST_DIR) -I$(DRIVERS_DIR)/display -I$(DRIVERS_DIR)/input -I$(GFX_DIR)
+CFLAGS   = -nostdlib -ffreestanding -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -fno-stack-protector -fno-pic -fno-pie -O0 -g -Wall -I$(KERNEL_INC) -I$(TD_DIR) -I$(MM_PMM_DIR) -I$(MM_PAGING_DIR) -I$(KEYBOARD_DIR) -I$(DISK_DIR) -I$(FS_DIR) -I$(NET_DIR) -I$(AST_DIR) -I$(DRIVERS_DIR)/display -I$(DRIVERS_DIR)/input -I$(GFX_DIR) -I$(DRIVERS_DIR)
 CFLAGS_W = $(CFLAGS) -fshort-wchar
 
 BOOTLOADER = bootloader.efi
 KERNEL     = kernel.elf
 IMAGE      = disk.img
 
-KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o ata.o efs.o vfs.o net.o ast.o ahci.o fb.o mouse.o wm.o user_image.o user_blob.o
+KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o ata.o efs.o vfs.o net.o ast.o ahci.o fb.o mouse.o wm.o rtc.o user_image.o user_blob.o
 
 .PHONY: all clean run
 
@@ -50,6 +50,9 @@ mouse.o: $(DRIVERS_DIR)/input/mouse.c $(DRIVERS_DIR)/input/mouse.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 wm.o: $(GFX_DIR)/wm.c $(GFX_DIR)/wm.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+rtc.o: $(DRIVERS_DIR)/rtc.c $(DRIVERS_DIR)/rtc.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 pmm.o: $(MM_PMM_DIR)/pmm.c

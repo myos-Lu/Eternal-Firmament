@@ -751,12 +751,17 @@ int efs_init(void) {
     }
 
     if (chosen < 0) {
-        ata_select(fallback >= 0 ? fallback : 0);
-        serial_write("EF-FS: no valid superblock, formatting disk ");
-        serial_print_hex((uint64_t)(fallback >= 0 ? fallback : 0));
-        serial_write("\r\n");
+        if (fallback >= 1) {
+            ata_select(fallback);
+            serial_write("EF-FS: no valid superblock, formatting disk ");
+            serial_print_hex((uint64_t)fallback);
+            serial_write("\r\n");
+            irq_restore(f);
+            return efs_format();
+        }
+        serial_write("EF-FS: no data disk, mounting aborted\r\n");
         irq_restore(f);
-        return efs_format();
+        return E_IO;
     }
 
     ata_select(chosen);

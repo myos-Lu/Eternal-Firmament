@@ -279,6 +279,7 @@ static void term_newline(void) {
 }
 
 static void term_scroll(void) {
+    if (g_term_rows <= 0) return;
     for (int y = 1; y < g_term_rows; y++)
         for (int x = 0; x < g_term_cols; x++) tcell[y - 1][x] = tcell[y][x];
     for (int x = 0; x < g_term_cols; x++) tcell[g_term_rows - 1][x] = 0;
@@ -297,7 +298,8 @@ void term_putc(char c) {
     else if (c >= 0x20 && c <= 0x7E) {
         if (g_cx >= g_term_cols) term_newline();
         if (g_cy >= g_term_rows) term_scroll();
-        tcell[g_cy][g_cx] = (unsigned char)c;
+        if (g_cy >= 0 && g_cy < TERM_MAX_ROWS && g_cx >= 0 && g_cx < TERM_MAX_COLS)
+            tcell[g_cy][g_cx] = (unsigned char)c;
         g_cx++;
     }
     if (g_cy >= g_term_rows) term_scroll();
@@ -330,5 +332,13 @@ void term_render(int x, int y, int cols, int rows) {
         }
     }
 }
+
+unsigned char term_cell(int r, int c) {
+    if (r < 0 || r >= TERM_MAX_ROWS || c < 0 || c >= TERM_MAX_COLS) return 0;
+    return tcell[r][c];
+}
+
+int term_cols_now(void) { return g_term_cols; }
+int term_rows_now(void) { return g_term_rows; }
 
 void term_puts(const char *s) { while (*s) term_putc(*s++); }

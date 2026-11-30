@@ -31,6 +31,11 @@
 #define SYS_PING              26
 #define SYS_ASTINFO           27
 #define SYS_ASTPING           28
+#define SYS_DNS               29
+#define SYS_UDP               30
+#define SYS_HTTP              33
+#define SYS_TIME              34
+#define SYS_GUI               36
 
 struct net_info {
     uint8_t mac[6];

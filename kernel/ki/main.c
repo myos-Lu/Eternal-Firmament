@@ -96,7 +96,7 @@ static void serial_putc(char c) {
 void serial_write(const char *s) {
     while (*s) {
         serial_putc(*s);
-        if (fb_ready()) term_putc(*s);
+        wm_putc(*s);
         s++;
     }
 }
@@ -185,11 +185,14 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
         term_init();
         wm_init();
         int fw = fb_width(), fh = fb_height();
-        int tw = fw - 16, th = fh - 70;
+        int tw = 646, th = 414;
+        (void)fh;
         term_set_size((tw - 6) / 8, (th - 30) / 16, 0xCFE8FF, 0x0B1220);
         wm_create_cb("shell", 8, 36, tw, th, WM_KIND_TERM, 0, 0);
         wm_create_cb("SYSTEM", fw - 288, 60, 280, 168, WM_KIND_BLANK, draw_sysmon, 0);
+        { extern void wm_force_render(void); wm_force_render(); }
         serial_write("FB: graphics ready\r\n");
+
     } else {
         serial_write("FB: no framebuffer\r\n");
     }

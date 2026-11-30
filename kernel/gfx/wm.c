@@ -1,4 +1,5 @@
 #include "wm.h"
+#include "rtc.h"
 #include "mouse.h"
 #include "../../drivers/net/net.h"
 
@@ -63,20 +64,67 @@ static void draw_desktop(void) {
     fb_rect(0, 0, w, h, 0x0A1522);
     fb_rect(0, 0, w, 32, 0x14293C);
     fb_text(12, 9, "Eternal Firmament OS", 0xDCEFFF, 1);
-    fb_rect(w - 190, 0, 190, 32, 0x102333);
+    fb_rect(w - 330, 0, 330, 32, 0x102333);
+    struct rtc_time rt;
+    rtc_read(&rt);
+    char ck[16];
+    ck[0] = (char)('0' + (rt.hour / 10) % 10); ck[1] = (char)('0' + rt.hour % 10);
+    ck[2] = ':';
+    ck[3] = (char)('0' + (rt.min / 10) % 10); ck[4] = (char)('0' + rt.min % 10);
+    ck[5] = ':';
+    ck[6] = (char)('0' + (rt.sec / 10) % 10); ck[7] = (char)('0' + rt.sec % 10);
+    ck[8] = 0;
+    fb_text(w - 322, 9, ck, 0xBFD9F2, 1);
     if (net_up()) {
-        fb_text(w - 182, 9, "net 10.0.2.15", 0x7CF2B0, 1);
+        fb_text(w - 230, 9, "net 10.0.2.15 up", 0x7CF2B0, 1);
     } else {
-        fb_text(w - 182, 9, "net offline", 0x8FA6B8, 1);
+        fb_text(w - 230, 9, "net offline", 0x8FA6B8, 1);
     }
     fb_rect(0, h - 26, w, 26, 0x101E2C);
     fb_text(12, h - 19, "drag title bars  |  keyboard goes to ring3 shell", 0x6C8CA8, 1);
 }
 
+static char gtext[26][100];
+static int gr, gc;
+
+void wm_putc(char ch) {
+    if (ch == '\r') { gc = 0; return; }
+    if (ch == '\n') { gc = 0; gr++; }
+    else if (ch == '\b') { if (gc > 0) gc--; }
+    else if (ch >= 0x20 && ch <= 0x7E) {
+        if (gc >= 80) { gc = 0; gr++; }
+        if (gr >= 24) {
+            for (int r = 1; r < 24; r++)
+                for (int c = 0; c < 100; c++) gtext[r-1][c] = gtext[r][c];
+            for (int c = 0; c < 100; c++) gtext[23][c] = 0;
+            gr = 23;
+        }
+        gtext[gr][gc++] = ch;
+    }
+    if (gr >= 24) {
+        for (int r = 1; r < 24; r++)
+            for (int c = 0; c < 100; c++) gtext[r-1][c] = gtext[r][c];
+        for (int c = 0; c < 100; c++) gtext[23][c] = 0;
+        gr = 23;
+    }
+}
+
 static void draw_terminal(struct wm_window *w) {
     int cols = (w->w - 6) / 8;
     int rows = (w->h - 30) / 16;
-    term_render(w->x + 3, w->y + 27, cols, rows);
+    if (rows > 24) rows = 24;
+    fb_rect(w->x + 3, w->y + 27, cols * 8, rows * 16, 0x0B1220);
+    char line[160];
+    for (int r = 0; r < rows; r++) {
+        int n = 0;
+        for (int c = 0; c < cols && c < 99; c++) {
+            unsigned char ch = (unsigned char)gtext[r][c];
+            line[n++] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : ' ';
+        }
+        while (n > 0 && line[n-1] == ' ') n--;
+        line[n] = 0;
+        if (n > 0) fb_text(w->x + 3, w->y + 29 + r * 16, line, 0xCFE8FF, 1);
+    }
 }
 
 static void draw_window(struct wm_window *w) {
@@ -175,6 +223,15 @@ static void handle_mouse(void) {
 }
 
 extern int serial_rx_pending(void);
+
+static unsigned quiet;
+
+void wm_force_render(void) {
+    if (!fb_ready() || in_render) return;
+    in_render = 1;
+    render();
+    in_render = 0;
+}
 
 void wm_tick(void) {
     if (!fb_ready() || in_render) return;

@@ -9,7 +9,6 @@ CASES = [
     {
         "name": "ahci",
         "machine": "q35",
-        "via_shell": True,
         "script": ["df", "mkdir q35d", "write q35d/a.txt hello-ahci",
                    "cat q35d/a.txt", "cp q35d/a.txt q35d/b.txt", "ls q35d",
                    "echo AHCI-OK"],
@@ -95,4 +94,77 @@ CASES.append({
     "script": [("ast", 1.2), ("ping 10.0.2.2", 2.5)],
     "assert": ["ASTS: codec ok", "ASTS: level guard ok", "ASTS: suite select ok",
                "ast  ready  suite AES-256-GCM"],
+})
+
+import threading
+import socket
+
+def _udp_echo():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("0.0.0.0", 9999))
+    while True:
+        try:
+            d, a = s.recvfrom(2048)
+            s.sendto(b"echo:" + d, a)
+        except Exception:
+            return
+
+import http.server
+import socketserver
+
+def _http_srv():
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"EF-OS-TCP-BODY-OK\n"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, *a):
+            pass
+    socketserver.TCPServer.allow_reuse_address = True
+    with socketserver.TCPServer(("0.0.0.0", 9090), H) as httpd:
+        httpd.serve_forever()
+
+threading.Thread(target=_udp_echo, daemon=True).start()
+threading.Thread(target=_http_srv, daemon=True).start()
+
+CASES.append({
+    "name": "dns",
+    "extra": ["-netdev", "user,id=n0", "-device", "rtl8139,netdev=n0"],
+    "script": [("dns example.com", 4.0)],
+    "assert": ["dns example.com -> "],
+})
+
+CASES.append({
+    "name": "udp",
+    "extra": ["-netdev", "user,id=n0", "-device", "rtl8139,netdev=n0"],
+    "script": [("udp 10.0.2.2 9999 ping-udp", 4.0)],
+    "assert": ["udp reply echo:ping-udp"],
+})
+
+CASES.append({
+    "name": "http",
+    "extra": ["-netdev", "user,id=n0", "-device", "rtl8139,netdev=n0"],
+    "script": [("http 10.0.2.2:9090 /index.html", 6.0)],
+    "assert": ["status 200", "EF-OS-TCP-BODY-OK"],
+})
+
+CASES.append({
+    "name": "rtc",
+    "extra": ["-net", "none"],
+    "script": [("ef", 1.2)],
+    "assert": ["rtc  "],
+})
+
+CASES.append({
+    "name": "gfx",
+    "no_fs": True,
+    "extra": ["-net", "none"],
+    "monitor": True,
+    "screendump": "/tmp/regress-gfx.ppm",
+    "script": [("help", 1.6), ("df", 1.2), ("gui", 1.5)],
+    "assert": ["Eternal Firmament OS", "ef> "],
+    "settle": 2.0,
 })

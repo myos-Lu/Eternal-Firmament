@@ -18,7 +18,7 @@ static uint64_t g_ticks = 0;
 static const uint8_t up_quota[UP_SRC_MAX] = { 5, 4, 1, 0 };
 static const uint64_t up_cool[UP_SRC_MAX]  = { 5, 100, 1000, 20 };
 
-#define KSTACK_SIZE 4096
+#define KSTACK_SIZE 16384
 
 static void idle_task(void) {
     while (1) __asm__ volatile ("sti; hlt");

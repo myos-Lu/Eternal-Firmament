@@ -1,4 +1,5 @@
 #include "syscall.h"
+#include "rtc.h"
 #include "sched.h"
 #include "vfs.h"
 #include "net.h"
@@ -226,6 +227,65 @@ void syscall_handler(struct regs *r) {
             if (r->rsi && !user_writable(r->rsi, sizeof(cyc))) { r->rax = (uint64_t)-1; break; }
             int rc = net_ping((uint32_t)r->rdi, &cyc);
             if (rc == 0 && r->rsi) copy_out(r->rsi, &cyc, sizeof(cyc));
+            r->rax = (uint64_t)rc;
+            break;
+        }
+        case SYS_UDP: {
+            struct { uint32_t ip; uint16_t port; uint16_t len; char text[64]; } u;
+            if (!user_writable(r->rdi, sizeof(u))) { r->rax = (uint64_t)-1; break; }
+            for (unsigned i = 0; i < sizeof(u); i++) ((char *)&u)[i] = ((char *)(uintptr_t)r->rdi)[i];
+            if (u.len > 63) u.len = 63;
+            int rc = net_udp_send(u.ip, 40000, u.port, (uint8_t *)u.text, (int)u.len);
+            if (rc != 0) { r->rax = (uint64_t)rc; break; }
+            uint8_t rep[64];
+            int n = net_udp_recv(40000, rep, 63, 400);
+            if (n < 0) { r->rax = (uint64_t)n; break; }
+            u.len = (uint16_t)n;
+            for (int i = 0; i < n; i++) u.text[i] = (char)rep[i];
+            copy_out(r->rdi, &u, sizeof(u));
+            r->rax = (uint64_t)n;
+            break;
+        }
+        case SYS_GUI: {
+            extern void wm_force_render(void);
+            wm_force_render();
+            r->rax = 0;
+            break;
+        }
+        case SYS_TIME: {
+            struct rtc_time t;
+            if (!user_writable(r->rdi, sizeof(t))) { r->rax = (uint64_t)-1; break; }
+            rtc_read(&t);
+            copy_out(r->rdi, &t, sizeof(t));
+            r->rax = 0;
+            break;
+        }
+        case SYS_HTTP: {
+            static struct { uint32_t ip; uint16_t port; uint16_t pad; char host[48]; char path[64]; } q;
+            static struct { int status; int len; char body[512]; } o;
+            if (!user_writable(r->rdi, sizeof(q)) || !user_writable(r->rsi, sizeof(o))) { r->rax = (uint64_t)-1; break; }
+            for (unsigned i = 0; i < sizeof(q); i++) ((char *)&q)[i] = ((char *)(uintptr_t)r->rdi)[i];
+            q.host[47] = 0; q.path[63] = 0;
+            int st = 0;
+            int n = net_http_get(q.ip, q.port, q.host, q.path, o.body, 511, &st);
+            o.status = st;
+            o.len = n < 0 ? 0 : n;
+            if (o.len > 511) o.len = 511;
+            o.body[o.len] = 0;
+            copy_out(r->rsi, &o, sizeof(o));
+            r->rax = (uint64_t)n;
+            break;
+        }
+        case SYS_DNS: {
+            char name[128];
+            if (copy_str_in(r->rdi, name, (int)sizeof(name)) != 0) { r->rax = (uint64_t)-1; break; }
+            if (r->rsi && !user_writable(r->rsi, 4)) { r->rax = (uint64_t)-1; break; }
+            uint32_t ip = 0;
+            int rc = net_dns_a(name, &ip);
+            if (rc == 0 && r->rsi) {
+                uint32_t o = ip;
+                copy_out(r->rsi, &o, 4);
+            }
             r->rax = (uint64_t)rc;
             break;
         }
