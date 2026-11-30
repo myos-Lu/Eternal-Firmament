@@ -88,3 +88,60 @@ users/public/user.ld            0x400000 起、_start 第一的链接脚本
 users/public/user_blob.S        .incbin 内嵌
 Makefile                        user_init.bin → user_blob.o → kernel.elf
 ```
+
+---
+
+# v2：把 shell 整体搬进 ring3
+
+最小程序验证通过后，按既定第二步把 shell 搬到用户态。内核里不再创建 ring0 的 `shell` 任务，`create_task("shell", shell_task)` 从 `main.c` 移除，唯一任务变成 `create_user_task("ushell", ...)`。
+
+## 做法
+
+用户态没有 libc，也不能 `serial_write`，全部走 syscall：
+
+```c
+static long sys3(long n, long a, long b, long c) {
+    long r;
+    __asm__ volatile ("int $0x80" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c) : "memory");
+    return r;
+}
+```
+
+- 输出：`write_str()` → `SYS_WRITE(1, s, len)`；单字符回显复用同一个 syscall，长度传 1。
+- 输入：`read_char()` 循环 `SYS_READ_KEY`，返回 0 表示"这一轮没键"，内核那边已经把任务阻塞掉，所以实际不会空转。
+- 退出：`exit` 命令 → `SYS_EXIT`。
+
+**关键约束：用户程序里不能有静态变量。** `.bss` 没有实际内容，`objcopy -O binary` 出来的扁平二进制不包含它；加载器只映射 blob 覆盖的页，一旦写了 `.bss` 里的地址就是 `#PF`。所以原来 shell 的 `static int prompt_visible` 被去掉，改成"每轮循环开头打一次 `ef> `"，状态全放栈上（`char cmd[128]` 就在栈里，16KB 用户栈够用）。
+
+## 顺带修的一个驱动缺口
+
+`drivers/keyboard/keyboard.c` 的扫描码表里没有 `0x2B`，反斜杠根本打不出来，`\h` 这个别名在 ring0 时代也从未真正可用。补上：
+
+```c
+case 0x2B: return '\\';
+```
+
+## 检验
+
+| 项 | 结果 |
+|---|---|
+| 提示符来自 ring3 | `Eternal Firmament shell (ring3)` + `ef> `，内核不再有 `ef> ` 以外的打印 |
+| `help` / `\h` | 均输出完整命令表 |
+| `ef -v` | `Eternal Firmament OS v0.1 (ring3)` |
+| 未知命令 | `Unknown command.` 一次，不重复 |
+| 空回车 | 只换行重发提示符 |
+| 退格 | `\b \b` 正确擦除，行缓冲同步回退 |
+| 长行 | 140 键输入被截到 127 字符上限，无越界、无崩溃 |
+| 105 键 50ms 连打 | 回显与输入逐字符完全一致（105/105） |
+| `exit` | 打印 `bye`，任务 DEAD，日志冻结，CPU 回落到 2% |
+| 空闲 CPU | 阻塞在 `SYS_READ_KEY` 时 6 秒 13 tick ≈ **2.2%** |
+| 冷启动 ×2 | 均干净，无 `Int:` / `#GP` / `user fault` |
+
+## 现在的任务拓扑
+
+```
+idle (ring0, sti;hlt)
+ushell (ring3, 唯一前台任务)
+```
+
+系统调用是用户态唯一入口；`exit` 之后只剩 idle，机器安静停在 2% CPU。

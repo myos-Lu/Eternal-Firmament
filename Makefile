@@ -64,12 +64,14 @@ keyboard.o: $(KEYBOARD_DIR)/keyboard.c
 shell.o: $(USER_PUBLIC)/shell.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
-user_init.bin: $(USER_PUBLIC)/user_init.c $(USER_PUBLIC)/user.ld
-	$(CC) -c -nostdlib -ffreestanding -ffunction-sections -fdata-sections -mno-red-zone -fno-pic -fno-pie -O0 -Wall -o user_init.o $(USER_PUBLIC)/user_init.c
-	$(LD) -nostdlib -T $(USER_PUBLIC)/user.ld -o user_init.elf user_init.o
-	objcopy -O binary user_init.elf $@
+USER_SRC ?= $(USER_PUBLIC)/shell_user.c
 
-user_blob.o: $(USER_PUBLIC)/user_blob.S user_init.bin
+user_code.bin: $(USER_SRC) $(USER_PUBLIC)/user.ld
+	$(CC) -c -nostdlib -ffreestanding -ffunction-sections -fdata-sections -mno-red-zone -fno-pic -fno-pie -O0 -Wall -o user_code.o $(USER_SRC)
+	$(LD) -nostdlib -T $(USER_PUBLIC)/user.ld -o user_code.elf user_code.o
+	objcopy -O binary user_code.elf $@
+
+user_blob.o: $(USER_PUBLIC)/user_blob.S user_code.bin
 	$(CC) -c -nostdlib -ffreestanding -mno-red-zone -fno-pic -fno-pie -o $@ $<
 
 user_image.o: $(KI_DIR)/user_image.c
@@ -95,4 +97,4 @@ run: $(IMAGE)
 	 -display none -serial stdio -net none
 
 clean:
-	rm -f *.o user_init.elf user_init.bin $(BOOTLOADER) $(KERNEL) $(IMAGE)
+	rm -f *.o user_code.elf user_code.bin $(BOOTLOADER) $(KERNEL) $(IMAGE)

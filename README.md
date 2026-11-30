@@ -2,7 +2,7 @@
 
 一个从零手写的 x86_64 UEFI 操作系统。没有借 Linux 的任何代码，核心全部自己实现：引导、物理内存、分页、中断、调度器、系统调用、用户态。
 
-现在的状态：**能冷启动进 ring3**。内核在 ring0，一个最小用户程序在 ring3 通过 `int $0x80` 读键盘、写串口、退出，页级隔离与特权指令拦截均已实测。
+现在的状态：**shell 已经整体跑在 ring3**。内核留在 ring0，用户态通过 `int $0x80` 读键盘、写串口、退出；页级隔离、特权指令拦截、异常杀任务均已实测。
 
 ## 构建
 
@@ -39,7 +39,7 @@ kernel/arch/     GDT/TSS、IDT、ISR 汇编、异常与 IRQ 派发
 kernel/mm/       物理内存（位图）、4KB 分页、用户页映射
 kernel/td/       调度器（光柱优先级 + 配额账本）、syscall
 drivers/         键盘（扫描码 + 环形缓冲 + 等待者唤醒）
-users/public/    用户态程序与构建脚本
+users/public/    用户态 shell（ring3）、最小探针程序与构建脚本
 *.md             设计文档与实测报告
 ```
 
@@ -48,6 +48,7 @@ users/public/    用户态程序与构建脚本
 - **启动**：UEFI 拿内存图 → 位图分配器 → 建自己的 GDT/IDT → 4KB 恒等映射 0–4GB → 装 CR3 → 跳内核。
 - **调度器**：每个任务有一根"光柱"（`pillar_height`，基准 10、范围 0–20）。升级来源有配额桶（回应 5 / 公平 4 / 睡眠 1），用 `grant_stack` 记来源标签、LIFO 回收，`10 - dip_levels + Σstanding == height` 是硬不变量；降级只有一条路径，升级后有 100 滴答保护期。
 - **用户态**：GDT 16 项含 `0x1B/0x23/0x28(TSS)`；用户代码 0x400000 只读、栈 0x7FC000–0x800000 可写；syscall 走 `int $0x80`（`1 write` / `31 read_key` / `60 exit`）；异常按 `cs & 3` 分流，CPL3 一律杀任务。
+- **ring3 shell**：`ef -v` / `help` / `\h` / `exit`，行编辑与退格，全部经 syscall 完成，用户程序内无静态变量（`.bss` 不在扁平二进制里）。
 - **阻塞读键**：缓冲区空就登记等待者并 `task_block`，键盘中断压字符后唤醒——空闲时 CPU 约 2%。
 
 ## 文档
@@ -64,4 +65,4 @@ GNU Affero General Public License v3.0（AGPL-3.0），全文见 [LICENSE](LICEN
 
 ## 未做
 
-独立地址空间（每任务 PML4 + 切 CR3）、把 shell 整体搬进 ring3、任务槽回收、fd 抽象、文件系统、图形、网络。
+独立地址空间（每任务 PML4 + 切 CR3）、任务槽回收、fd 抽象、文件系统、图形、网络。

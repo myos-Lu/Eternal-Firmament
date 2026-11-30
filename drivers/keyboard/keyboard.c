@@ -41,6 +41,7 @@ static char scancode_to_ascii(uint8_t scancode) {
         case 0x07: return '6'; case 0x08: return '7';
         case 0x09: return '8'; case 0x0A: return '9';
         case 0x0C: return '-';
+        case 0x2B: return '\\';
         case 0x39: return ' ';
         case 0x1C: return '\n';
         case 0x0E: return '\b';
