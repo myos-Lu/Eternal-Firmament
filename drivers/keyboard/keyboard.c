@@ -21,6 +21,7 @@ static unsigned char inb(unsigned short port) {
 }
 
 static int shift_down = 0;
+static int e0_prefix = 0;
 
 static char shifted(char base, char with_shift) {
     return shift_down ? with_shift : base;
@@ -59,6 +60,7 @@ static char scancode_to_ascii(uint8_t scancode) {
         case 0x33: return shifted(',', '<');
         case 0x34: return shifted('.', '>');
 
+        case 0x0F: return '\t';
         case 0x39: return ' ';
         case 0x1C: return '\n';
         case 0x0E: return '\b';
@@ -98,12 +100,27 @@ void keyboard_set_waiter(task_t *t) {
 void keyboard_interrupt_handler(void) {
     if (!(inb(KEYBOARD_STATUS_PORT) & 1)) return;
     uint8_t scancode = inb(KEYBOARD_DATA_PORT);
+    if (scancode == 0xE0 || scancode == 0xE1) { e0_prefix = (scancode == 0xE0); return; }
     if (scancode & 0x80) {
         uint8_t base = scancode & 0x7F;
+        e0_prefix = 0;
         if (base == 0x2A || base == 0x36) shift_down = 0;
         return;
     }
     if (scancode == 0x2A || scancode == 0x36) { shift_down = 1; return; }
+
+    if (e0_prefix) {
+        e0_prefix = 0;
+        if (scancode == 0x48) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('A'); }
+        else if (scancode == 0x50) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('B'); }
+        else return;
+        if (kbd_waiter) {
+            task_t *w = kbd_waiter;
+            kbd_waiter = NULL;
+            task_wake_now(w);
+        }
+        return;
+    }
     if (scancode == 0xE0 || scancode == 0xE1) return;
     char ch = scancode_to_ascii(scancode);
     if (ch != 0) keyboard_putchar(ch);

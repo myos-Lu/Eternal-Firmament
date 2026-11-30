@@ -116,28 +116,86 @@ static void cpuid_(u32 leaf, u32 *a, u32 *b, u32 *c, u32 *d) {
     __asm__ volatile ("cpuid" : "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d) : "a"(leaf));
 }
 
-static void cmd_help(void) {
+#define CMD_COUNT 17
+
+static const char kCmdName[CMD_COUNT][10] = {
+    "help", "\\h", "ef", "exit",
+    "ps", "mem", "uptime", "stat", "sleep", "reboot",
+    "calc", "echo", "repeat", "history", "cpu", "bench", "rand"
+};
+
+static const char kCmdUsage[CMD_COUNT][24] = {
+    "help", "\\h", "ef -v", "exit",
+    "ps", "mem", "uptime", "stat", "sleep <ms>", "reboot",
+    "calc <expr>", "echo <text>", "repeat <n> <cmd>", "history", "cpu", "bench", "rand [max]"
+};
+
+static const char kCmdDesc[CMD_COUNT][44] = {
+    "Show this help", "Same as help", "Show system version", "Leave user mode",
+    "List tasks and pillar heights", "Show physical memory usage",
+    "Show ticks since boot", "Show current task's pillar state",
+    "Sleep for the given milliseconds", "Restart the machine",
+    "Integer arithmetic, e.g. calc 1+2*3", "Print the given text",
+    "Run a command n times", "Show last 10 commands",
+    "Show CPU vendor and features", "Time a fixed loop with rdtsc",
+    "Print a pseudo random number"
+};
+
+static const unsigned char kCmdGroup[CMD_COUNT] = {
+    1, 1, 1, 1,
+    2, 2, 2, 2, 2, 2,
+    3, 3, 3, 3, 3, 3, 3
+};
+
+static int cmd_lookup(const char *name) {
+    for (int i = 0; i < CMD_COUNT; i++)
+        if (str_eq(name, kCmdName[i])) return i;
+    return -1;
+}
+
+static int starts_with(const char *s, const char *p) {
+    while (*p) {
+        if (*s != *p) return 0;
+        s++; p++;
+    }
+    return 1;
+}
+
+static void cmd_help(int argc, char **argv) {
+    if (argc >= 2) {
+        int i = cmd_lookup(argv[1]);
+        if (i < 0) {
+            write_str("help: no such command ");
+            write_str(argv[1]);
+            write_str("\r\n");
+            return;
+        }
+        write_str("usage: ");
+        write_str(kCmdUsage[i]);
+        write_str("\r\n");
+        write_str(kCmdDesc[i]);
+        write_str("\r\n");
+        return;
+    }
+
     write_str("Eternal Firmament OS shell (ring3)\r\n");
-    write_str("\r\n");
-    write_pad("  help", 22);      write_str("Show this help\r\n");
-    write_pad("  \\h", 22);       write_str("Same as help\r\n");
-    write_pad("  ef -v", 22);     write_str("Show system version\r\n");
-    write_pad("  exit", 22);      write_str("Leave user mode\r\n");
-    write_str("\r\n");
-    write_pad("  ps", 22);        write_str("List tasks and pillar heights\r\n");
-    write_pad("  mem", 22);       write_str("Show physical memory usage\r\n");
-    write_pad("  uptime", 22);    write_str("Show ticks since boot\r\n");
-    write_pad("  stat", 22);      write_str("Show current task's pillar state\r\n");
-    write_pad("  sleep <ms>", 22);write_str("Sleep for the given milliseconds\r\n");
-    write_pad("  reboot", 22);    write_str("Restart the machine\r\n");
-    write_str("\r\n");
-    write_pad("  calc <expr>", 22);    write_str("Integer arithmetic, e.g. calc 1+2*3\r\n");
-    write_pad("  echo <text>", 22);    write_str("Print the given text\r\n");
-    write_pad("  repeat <n> <cmd>", 22); write_str("Run a command n times\r\n");
-    write_pad("  history", 22);       write_str("Show last 10 commands\r\n");
-    write_pad("  cpu", 22);           write_str("Show CPU vendor and features\r\n");
-    write_pad("  bench", 22);         write_str("Time a fixed loop with rdtsc\r\n");
-    write_pad("  rand [max]", 22);    write_str("Print a pseudo random number\r\n");
+
+    int last = 0;
+    for (int i = 0; i < CMD_COUNT; i++) {
+        if (kCmdGroup[i] != last) {
+            write_str("\r\n");
+            last = kCmdGroup[i];
+        }
+        char line[30];
+        int n = 0;
+        line[n++] = ' '; line[n++] = ' ';
+        const char *u = kCmdUsage[i];
+        while (*u && n < 29) line[n++] = *u++;
+        line[n] = 0;
+        write_pad(line, 22);
+        write_str(kCmdDesc[i]);
+        write_str("\r\n");
+    }
 }
 
 static void cmd_ef(int argc, char **argv) {
@@ -448,40 +506,95 @@ static void cmd_rand(int argc, char **argv) {
     write_str("\r\n");
 }
 
-static void cmd_unknown(const char *name) {
-    write_str("Unknown command: ");
-    write_str(name);
-    write_str("\r\n");
-}
-
 static void dispatch(struct shell_ctx *ctx, int argc, char **argv) {
     if (argc == 0) return;
-    const char *n = argv[0];
 
-    if (str_eq(n, "help") || str_eq(n, "\\h")) { cmd_help(); return; }
-    if (str_eq(n, "ef")) { cmd_ef(argc, argv); return; }
-    if (str_eq(n, "exit")) { write_str("bye\r\n"); sys3(SYS_EXIT, 0, 0, 0); return; }
-    if (str_eq(n, "ps")) { cmd_ps(); return; }
-    if (str_eq(n, "mem")) { cmd_mem(); return; }
-    if (str_eq(n, "uptime")) { cmd_uptime(); return; }
-    if (str_eq(n, "stat")) { cmd_stat(); return; }
-    if (str_eq(n, "sleep")) { cmd_sleep(argc, argv); return; }
-    if (str_eq(n, "reboot")) { cmd_reboot(); return; }
-    if (str_eq(n, "calc")) { cmd_calc(argc, argv); return; }
-    if (str_eq(n, "echo")) { cmd_echo(argc, argv); return; }
-    if (str_eq(n, "history")) { cmd_history(ctx); return; }
-    if (str_eq(n, "cpu")) { cmd_cpu(); return; }
-    if (str_eq(n, "bench")) { cmd_bench(); return; }
-    if (str_eq(n, "rand")) { cmd_rand(argc, argv); return; }
-    if (str_eq(n, "repeat")) {
+    switch (cmd_lookup(argv[0])) {
+    case 0: cmd_help(argc, argv); return;
+    case 1: cmd_help(argc, argv); return;
+    case 2: cmd_ef(argc, argv); return;
+    case 3: write_str("bye\r\n"); sys3(SYS_EXIT, 0, 0, 0); return;
+    case 4: cmd_ps(); return;
+    case 5: cmd_mem(); return;
+    case 6: cmd_uptime(); return;
+    case 7: cmd_stat(); return;
+    case 8: cmd_sleep(argc, argv); return;
+    case 9: cmd_reboot(); return;
+    case 10: cmd_calc(argc, argv); return;
+    case 11: cmd_echo(argc, argv); return;
+    case 12:
         if (argc < 3) { write_str("usage: repeat <n> <cmd>\r\n"); return; }
         int times = atoi_(argv[1]);
         if (times <= 0) { write_str("repeat: bad count\r\n"); return; }
         if (times > 50) times = 50;
         for (int i = 0; i < times; i++) dispatch(ctx, argc - 2, argv + 2);
         return;
+    case 13: cmd_history(ctx); return;
+    case 14: cmd_cpu(); return;
+    case 15: cmd_bench(); return;
+    case 16: cmd_rand(argc, argv); return;
+    default:
+        write_str("Unknown command: ");
+        write_str(argv[0]);
+        write_str("\r\n");
+        return;
     }
-    cmd_unknown(n);
+}
+
+static void prompt_line(const char *line, int pos) {
+    write_str("\r");
+    write_str("\x1b[K");
+    write_str("ef> ");
+    char tmp[LINE_MAX];
+    for (int i = 0; i < pos; i++) tmp[i] = line[i];
+    tmp[pos] = 0;
+    write_str(tmp);
+}
+
+static const char *hist_at(struct shell_ctx *ctx, int i) {
+    int idx = ctx->hnext - ctx->hcount + i;
+    while (idx < 0) idx += HIST_MAX;
+    return ctx->hist[idx % HIST_MAX];
+}
+
+static int line_take(char *cmd, const char *src) {
+    int n = 0;
+    while (src[n] && n < LINE_MAX - 1) { cmd[n] = src[n]; n++; }
+    cmd[n] = 0;
+    return n;
+}
+
+static int complete(char *cmd, int pos) {
+    for (int i = 0; i < pos; i++) if (cmd[i] == ' ') return pos;
+    if (pos == 0) return pos;
+
+    char save = cmd[pos];
+    cmd[pos] = 0;
+
+    int hits = 0, only = -1;
+    for (int i = 0; i < CMD_COUNT; i++) {
+        if (starts_with(kCmdName[i], cmd)) { hits++; only = i; }
+    }
+
+    if (hits == 1) {
+        int n = line_take(cmd, kCmdName[only]);
+        cmd[n++] = ' ';
+        cmd[n] = 0;
+        return n;
+    }
+
+    if (hits > 1) {
+        write_str("\r\n");
+        for (int i = 0; i < CMD_COUNT; i++) {
+            if (!starts_with(kCmdName[i], cmd)) continue;
+            write_str("  ");
+            write_str(kCmdName[i]);
+            write_str("\r\n");
+        }
+    }
+
+    cmd[pos] = save;
+    return pos;
 }
 
 void _start(void) {
@@ -496,10 +609,36 @@ void _start(void) {
 
     while (1) {
         int pos = 0;
+        int hview = -1;
+        cmd[0] = 0;
         write_str("ef> ");
 
         while (1) {
             char c = read_char();
+
+            if (c == 0x1B) {
+                char a = read_char();
+                char b = read_char();
+                if (a != '[') continue;
+                if (b == 'A' && ctx.hcount > 0) {
+                    if (hview < 0) hview = ctx.hcount - 1;
+                    else if (hview > 0) hview--;
+                    pos = line_take(cmd, hist_at(&ctx, hview));
+                    prompt_line(cmd, pos);
+                } else if (b == 'B' && hview >= 0) {
+                    hview++;
+                    if (hview >= ctx.hcount) { hview = -1; pos = 0; cmd[0] = 0; }
+                    else pos = line_take(cmd, hist_at(&ctx, hview));
+                    prompt_line(cmd, pos);
+                }
+                continue;
+            }
+
+            if (c == '\t') {
+                pos = complete(cmd, pos);
+                prompt_line(cmd, pos);
+                continue;
+            }
 
             if (c == '\r' || c == '\n') {
                 write_str("\r\n");
