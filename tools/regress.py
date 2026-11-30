@@ -39,7 +39,7 @@ def run_case(case, keep_image=False):
     try:
         for item in case["script"]:
             if isinstance(item, dict):
-                p.stdin.write(item["raw"].encode())
+                p.stdin.write(item.get("send", item.get("raw", "")).encode())
                 p.stdin.flush()
                 time.sleep(item.get("wait", 0.6))
                 continue
