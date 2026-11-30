@@ -23,7 +23,7 @@ BOOTLOADER = bootloader.efi
 KERNEL     = kernel.elf
 IMAGE      = disk.img
 
-KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o ata.o efs.o vfs.o net.o ast.o user_image.o user_blob.o
+KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o ata.o efs.o vfs.o net.o ast.o ahci.o user_image.o user_blob.o
 
 .PHONY: all clean run
 
@@ -70,6 +70,9 @@ ata.o: $(DISK_DIR)/ata.c
 
 efs.o: $(FS_DIR)/efs.c
 	$(CC) $(CFLAGS) -c $< -o $@
+
+ahci.o: $(DISK_DIR)/ahci.c $(DISK_DIR)/ahci.h
+	$(CC) $(CFLAGS) -c -o ahci.o $(DISK_DIR)/ahci.c
 
 ast.o: $(AST_DIR)/ast.c $(AST_DIR)/ast.h
 	$(CC) $(CFLAGS) -c -o ast.o $(AST_DIR)/ast.c

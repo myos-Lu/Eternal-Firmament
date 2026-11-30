@@ -1,4 +1,5 @@
 #include "ata.h"
+#include "ahci.h"
 #include "efk.h"
 
 #define ATA_PRIMARY_BASE    0x1F0
@@ -37,6 +38,8 @@ static uint16_t g_base;
 static uint16_t g_ctrl;
 static uint8_t  g_drive;
 static int      g_ready;
+static int      g_ahci = -1;
+static int      g_ahci_n;
 
 static uint16_t inw(uint16_t port) {
     uint16_t v;
@@ -124,6 +127,8 @@ int ata_init(void) {
 
     g_count = 0;
     g_ready = 0;
+    g_ahci = -1;
+    g_ahci_n = 0;
     outb_(0xA1, (uint8_t)(inb_(0xA1) | 0x40));
     for (int c = 0; c < 2; c++) {
         for (int d = 0; d < 2; d++) {
@@ -134,14 +139,23 @@ int ata_init(void) {
             g_count++;
         }
     }
-    if (g_count == 0) return -1;
+    if (g_count == 0) {
+        if (ahci_ports() <= 0) return -1;
+        g_ahci_n = ahci_ports();
+        ata_select(0);
+        return 0;
+    }
     ata_select(0);
     return 0;
 }
 
-int ata_count(void) { return g_count; }
+int ata_count(void) { return g_count > 0 ? g_count : g_ahci_n; }
 
 void ata_select(int idx) {
+    if (g_count == 0) {
+        if (idx >= 0 && idx < g_ahci_n) g_ahci = idx;
+        return;
+    }
     if (idx < 0 || idx >= g_count) return;
     g_base = g_slot[idx].base;
     g_ctrl = g_slot[idx].ctrl;
@@ -150,6 +164,8 @@ void ata_select(int idx) {
 }
 
 int ata_read_block(uint32_t block, void *buf) {
+    if (g_ahci >= 0) return ahci_rw_block(g_ahci, block, buf, 0);
+    if (!g_ready) return -1;
     uint16_t base = g_base;
     uint16_t ctrl = g_ctrl;
     uint32_t lba = block * SECTORS_PER_BLOCK;
@@ -169,6 +185,8 @@ int ata_read_block(uint32_t block, void *buf) {
 }
 
 int ata_write_block(uint32_t block, const void *buf) {
+    if (g_ahci >= 0) return ahci_rw_block(g_ahci, block, (void *)buf, 1);
+    if (!g_ready) return -1;
     uint16_t base = g_base;
     uint16_t ctrl = g_ctrl;
     uint32_t lba = block * SECTORS_PER_BLOCK;

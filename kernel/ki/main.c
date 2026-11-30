@@ -5,6 +5,7 @@
 #include "vfs.h"
 #include "net.h"
 #include "ast.h"
+#include "ahci.h"
 
 typedef unsigned short wchar_t;
 
@@ -110,6 +111,21 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
     pit_init();
     keyboard_init();
     serial_write("PIT, scheduler and keyboard initialized.\r\n");
+
+    if (ahci_init() == 0) {
+        static uint8_t sec[512];
+        if (ahci_read_sector(0, 0, sec) == 0) {
+            serial_write("AHCI: sector0 sig ");
+            serial_print_hex(sec[510]);
+            serial_print_hex(sec[511]);
+            serial_write("\r\n");
+        } else {
+            extern int ahci_last_err;
+            serial_write("AHCI: sector0 read failed ");
+            serial_print_hex((uint64_t)(-ahci_last_err));
+            serial_write("\r\n");
+        }
+    }
 
     if (vfs_init() != 0)
         serial_write("EF-FS: mount failed\r\n");
