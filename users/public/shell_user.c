@@ -147,14 +147,14 @@ static const char kCmdName[CMD_COUNT][10] = {
 };
 
 static const char kCmdUsage[CMD_COUNT][24] = {
-    "help", "\\h", "ef -v", "exit",
+    "help", "\\h", "ef [option]", "exit",
     "ps", "mem", "uptime", "stat", "sleep <ms>", "reboot",
     "calc <expr>", "echo <text>", "repeat <n> <cmd>", "history", "cpu", "bench", "rand [max]",
     "ls [path]", "cat <file>", "write <file> <text>", "mkdir <dir>", "rm <file>", "cd <dir>", "pwd", "df"
 };
 
 static const char kCmdDesc[CMD_COUNT][44] = {
-    "Show this help", "Same as help", "Show system version", "Leave user mode",
+    "Show this help", "Same as help", "System info, see ef -h", "Leave user mode",
     "List tasks and pillar heights", "Show physical memory usage",
     "Show ticks since boot", "Show current task's pillar state",
     "Sleep for the given milliseconds", "Restart the machine",
@@ -188,13 +188,59 @@ static int starts_with(const char *s, const char *p) {
     return 1;
 }
 
+static int edit_dist(const char *a, const char *b) {
+    int la = 0, lb = 0;
+    while (a[la] && la < 12) la++;
+    while (b[lb] && lb < 12) lb++;
+    int d[13][13];
+    for (int i = 0; i <= la; i++) d[i][0] = i;
+    for (int j = 0; j <= lb; j++) d[0][j] = j;
+    for (int i = 1; i <= la; i++)
+        for (int j = 1; j <= lb; j++) {
+            int c = (a[i - 1] == b[j - 1]) ? 0 : 1;
+            int m = d[i - 1][j] + 1;
+            if (d[i][j - 1] + 1 < m) m = d[i][j - 1] + 1;
+            if (d[i - 1][j - 1] + c < m) m = d[i - 1][j - 1] + c;
+            d[i][j] = m;
+        }
+    return d[la][lb];
+}
+
+static const char *suggest_cmd(const char *s) {
+    const char *best = 0;
+    int bestd = 99;
+    for (int i = 0; i < CMD_COUNT; i++) {
+        int d = edit_dist(s, kCmdName[i]);
+        if (d < bestd) { bestd = d; best = kCmdName[i]; }
+    }
+    int len = 0;
+    while (s[len] && len < 12) len++;
+    if (best && (bestd <= 2 || bestd * 3 <= len)) return best;
+    return 0;
+}
+
+static void no_such_cmd(const char *what, const char *arg) {
+    write_str("ef: ");
+    write_str(what);
+    write_str(" '");
+    write_str(arg);
+    write_str("'\r\n");
+    const char *s = suggest_cmd(arg);
+    if (s) {
+        write_str("ef: did you mean '");
+        write_str(s);
+        write_str("'?\r\n");
+    }
+    write_str("ef: type 'help' for ");
+    write_num(CMD_COUNT);
+    write_str(" commands\r\n");
+}
+
 static void cmd_help(int argc, char **argv) {
     if (argc >= 2) {
         int i = cmd_lookup(argv[1]);
         if (i < 0) {
-            write_str("help: no such command ");
-            write_str(argv[1]);
-            write_str("\r\n");
+            no_such_cmd("no such command", argv[1]);
             return;
         }
         write_str("usage: ");
@@ -231,15 +277,133 @@ static void cmd_help(int argc, char **argv) {
     write_str("        Ctrl-Y yank, Ctrl-T swap, Ctrl-L clear, Ctrl-C cancel\r\n");
 }
 
+struct fsinfo {
+    u32 total_blocks;
+    u32 free_blocks;
+    u32 inode_count;
+    u32 free_inodes;
+};
+
+
+static void cmd_ps(void);
+static void cmd_mem(void);
+static void cmd_uptime(void);
+static void cmd_cpu(void);
+static void cmd_df(void);
+
+static void ef_version(void) {
+    write_str("Eternal Firmament OS v0.1 (ring3)\r\n");
+}
+
+static void ef_usage(void) {
+    write_str("usage: ef [option]\r\n");
+    write_str("  -v  version string\r\n");
+    write_str("  -h  this help\r\n");
+    write_str("  -i  one-screen system info\r\n");
+    write_str("  -u  uptime since boot\r\n");
+    write_str("  -m  physical memory usage\r\n");
+    write_str("  -t  tasks and pillar heights\r\n");
+    write_str("  -c  cpu vendor and features\r\n");
+    write_str("  -f  filesystem block usage\r\n");
+    write_str("  -a  info, tasks and filesystem\r\n");
+    write_str("  long forms: --version --help --info --uptime --mem --task --cpu --fs --all\r\n");
+}
+
+static int ef_option(const char *s) {
+    if (str_eq(s, "-v") || str_eq(s, "--version") || str_eq(s, "v") || str_eq(s, "version")) return 1;
+    if (str_eq(s, "-h") || str_eq(s, "--help") || str_eq(s, "h") || str_eq(s, "help")) return 2;
+    if (str_eq(s, "-i") || str_eq(s, "--info") || str_eq(s, "i") || str_eq(s, "info")) return 3;
+    if (str_eq(s, "-u") || str_eq(s, "--uptime") || str_eq(s, "u") || str_eq(s, "uptime")) return 4;
+    if (str_eq(s, "-m") || str_eq(s, "--mem") || str_eq(s, "m") || str_eq(s, "mem")) return 5;
+    if (str_eq(s, "-t") || str_eq(s, "--task") || str_eq(s, "t") || str_eq(s, "task")) return 6;
+    if (str_eq(s, "-c") || str_eq(s, "--cpu") || str_eq(s, "c") || str_eq(s, "cpu")) return 7;
+    if (str_eq(s, "-f") || str_eq(s, "--fs") || str_eq(s, "f") || str_eq(s, "fs")) return 8;
+    if (str_eq(s, "-a") || str_eq(s, "--all") || str_eq(s, "a") || str_eq(s, "all")) return 9;
+    return 0;
+}
+
+static void ef_info(void) {
+    u64 mi[3];
+    struct fsinfo fi;
+    struct ti list[PS_MAX];
+    int nt = (int)sys3(SYS_PS, (long)list, PS_MAX, 0);
+    long ticks = (long)sys3(SYS_TICKS, 0, 0, 0);
+
+    write_str("os      Eternal Firmament OS v0.1 (ring3)\r\n");
+
+    write_str("tasks   ");
+    if (nt < 0) write_str("n/a");
+    else write_num((long)nt);
+    write_str("\r\n");
+
+    write_str("mem     ");
+    if (sys3(SYS_MEMINFO, (long)mi, 0, 0) < 0) {
+        write_str("n/a\r\n");
+    } else {
+        write_num((long)mi[1]);
+        write_str(" / ");
+        write_num((long)mi[0]);
+        write_str(" pages (");
+        long tenth = 0;
+        if (mi[0]) tenth = (long)(mi[1] * 1000 / mi[0]);
+        write_num(tenth / 10);
+        write_char('.');
+        write_num(tenth % 10);
+        write_str("%)\r\n");
+    }
+
+    write_str("fs      ");
+    if (sys3(SYS_FSINFO, (long)&fi, 0, 0) < 0) {
+        write_str("n/a\r\n");
+    } else {
+        write_num((long)(fi.total_blocks - fi.free_blocks));
+        write_str(" / ");
+        write_num((long)fi.total_blocks);
+        write_str(" blocks, ");
+        write_num((long)fi.free_inodes);
+        write_str(" inodes free\r\n");
+    }
+
+    write_str("uptime  ");
+    write_num(ticks / 100);
+    write_str(" s (");
+    write_num(ticks);
+    write_str(" ticks)\r\n");
+}
+
 static void cmd_ef(int argc, char **argv) {
-    if (argc < 2) { write_str("usage: ef -v\r\n"); return; }
-    if (str_eq(argv[1], "-v")) {
-        write_str("Eternal Firmament OS v0.1 (ring3)\r\n");
+    if (argc < 2) { ef_usage(); return; }
+
+    int o = ef_option(argv[1]);
+    if (o == 0) {
+        write_str("ef: unknown option '");
+        write_str(argv[1]);
+        write_str("'\r\n");
+        write_str("ef: try 'ef -h' for options\r\n");
         return;
     }
-    write_str("ef: unknown option ");
-    write_str(argv[1]);
-    write_str("\r\n");
+    if (argc > 2) {
+        write_str("ef: unexpected argument '");
+        write_str(argv[2]);
+        write_str("'\r\n");
+        return;
+    }
+
+    switch (o) {
+    case 1: ef_version(); return;
+    case 2: ef_usage(); return;
+    case 3: ef_info(); return;
+    case 4: cmd_uptime(); return;
+    case 5: cmd_mem(); return;
+    case 6: cmd_ps(); return;
+    case 7: cmd_cpu(); return;
+    case 8: cmd_df(); return;
+    default:
+        ef_info();
+        cmd_ps();
+        cmd_df();
+        return;
+    }
 }
 
 static void cmd_ps(void) {
@@ -557,14 +721,6 @@ struct fsstat {
     u32 nlink;
 };
 
-struct fsinfo {
-    u32 total_blocks;
-    u32 free_blocks;
-    u32 inode_count;
-    u32 free_inodes;
-};
-
-
 static void cmd_pwd(void) {
     char buf[128];
     long n = sys3(SYS_GETCWD, (long)buf, 128, 0);
@@ -735,9 +891,7 @@ static void dispatch(struct shell_ctx *ctx, int argc, char **argv) {
     case 23: cmd_pwd(); return;
     case 24: cmd_df(); return;
     default:
-        write_str("Unknown command: ");
-        write_str(argv[0]);
-        write_str("\r\n");
+        no_such_cmd("unknown command", argv[0]);
         return;
     }
 }

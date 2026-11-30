@@ -26,7 +26,7 @@ objcopy 出来的扁平二进制里它会跑到已映射页之外，一调用就
 | --- | --- | --- |
 | `help` | `help` | 打印命令表 |
 | `\h` | `\h` | 同 `help`，单独一行 |
-| `ef` | `ef -v` | 显示系统版本；无参数或未知选项各有自己的报错 |
+| `ef` | `ef [option]` | 系统信息入口：版本、总览、任务、内存、CPU、文件系统；详见 `ef -h` |
 | `exit` | `exit` | 退出用户态 |
 | `ps` | `ps` | 列出任务：id / 名称 / 状态 / 光柱高度与 20 格条 |
 | `mem` | `mem` | 物理页总数、已用、空闲与占用百分比 |
@@ -54,6 +54,60 @@ objcopy 出来的扁平二进制里它会跑到已映射页之外，一调用就
 不在同一行用逗号或斜杠并列——有人会照着把逗号一起敲进去。
 
 `help <cmd>` 给单条命令的详情，只打两行：`usage:` 与一句描述。
+
+## 二点一、`ef` 与报错口径
+
+`ef` 不再只认一句 `ef -v`，而是一个单选项解析器：短写（`-v`）和长写（`--version`）都认，
+也接受不带横线的词（`version`）。不给选项时打印它自己的用法表，而不是一行版本号。
+
+| 选项 | 长写 | 作用 |
+| --- | --- | --- |
+| `-v` | `--version` | 版本字符串，仍然是 `Eternal Firmament OS v0.1 (ring3)` |
+| `-h` | `--help` | `ef` 自己的用法表 |
+| `-i` | `--info` | 一屏总览：os / tasks / mem / fs / uptime |
+| `-u` | `--uptime` | 复用 `uptime` 的输出 |
+| `-m` | `--mem` | 复用 `mem` |
+| `-t` | `--task` | 复用 `ps` 的柱状表 |
+| `-c` | `--cpu` | 复用 `cpu` |
+| `-f` | `--fs` | 复用 `df` |
+| `-a` | `--all` | 总览 + 任务表 + 文件系统三块 |
+
+`ef -i` 只走已有系统调用（`SYS_PS` / `SYS_MEMINFO` / `SYS_FSINFO` / `SYS_TICKS`），
+没有为它新增 syscall；输出固定五行，标签对齐到第 8 列：
+
+```
+os      Eternal Firmament OS v0.1 (ring3)
+tasks   2
+mem     364 / 65208 pages (0.5%)
+fs      69 / 16384 blocks, 2045 inodes free
+uptime  4 s (468 ticks)
+```
+
+报错分成两处，但共用一种口吻：都以 `ef: ` 开头，第二行给下一步动作。
+
+未知选项（`ef -z`）：
+
+```
+ef: unknown option '-z'
+ef: try 'ef -h' for options
+```
+
+未知命令（`dispatch` 的兜底分支）与 `help <不存在的命令>` 走同一个 `no_such_cmd()`：
+先按编辑距离在 25 条命令里找最近的一条，距离 ≤2（或 ≤ 输入长度的三分之一）就给出建议，
+否则只留提示。
+
+```
+ef: unknown command 'lst'
+ef: did you mean 'ls'?
+ef: type 'help' for 25 commands
+```
+
+`xyzzy` 这类离所有命令都远的输入不会硬凑建议：
+
+```
+ef: unknown command 'xyzzy'
+ef: type 'help' for 25 commands
+```
 
 ## 二点五、行编辑
 
