@@ -1,0 +1,45 @@
+Eternal Firmament OS
+Jumping to kernel...
+Kernel started.
+Kernel started (UEFI).
+PMM initialized (hardcoded fallback).
+GDT/IDT installed.
+Initializing page tables.
+Setting up 4KB identity map, 0x0 - 0x4000000
+Loading CR3, switching stack
+Paging enabled. Returning to kernel.
+PIT, scheduler and keyboard initialized.
+EF-FS: no valid superblock, formatting disk 0000000000000001
+EF-FS: formatting data disk
+EF-FS: ready
+Eternal Firmament OS shell (ring3)
+ef> ls
+d  .
+d  ..
+ef> df
+blocks  total 16384  used 68  free 16316
+inodes  total 2048  free 2046
+usage   3 MiB free of 64 MiB
+ef> mkdir demo
+ef> cd demo
+ef> write hello.txt hello from ef-fs
+wrote 17 bytes to hello.txt
+ef> cat hello.txt
+hello from ef-fs
+
+ef> ls
+d  .
+d  ..
+f  hello.txt           17 B
+ef> pwd
+/demo
+ef> cd ..
+ef> ls
+d  .
+d  ..
+d  demo
+ef> df
+blocks  total 16384  used 70  free 16314
+inodes  total 2048  free 2044
+usage   3 MiB free of 64 MiB
+ef>
