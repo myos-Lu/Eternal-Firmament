@@ -17,8 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BOOT_WAIT = 12.0
 
 BASE = [
-    "qemu-system-x86_64", "-m", "256M",
-    "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+    "qemu-system-x86_64", "-L", os.environ.get("QEMU_DATA", "/usr/share/qemu"), "-m", "256M",
+    "-drive", "if=pflash,format=raw,readonly=on,file=" + os.environ.get("OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd"),
     "-drive", "file=%s/disk.img,format=raw,if=ide,file.locking=off" % ROOT,
 ]
 
@@ -32,7 +32,7 @@ def run_case(case, keep_image=False):
     if case.get("machine") == "q35":
         varsf = os.path.join(ROOT, "OVMF_VARS_Q35.fd")
         if not os.path.exists(varsf):
-            shutil.copyfile("/usr/share/OVMF/OVMF_VARS_4M.fd", varsf)
+            shutil.copyfile(os.environ.get("OVMF_VARS_SRC", "/usr/share/OVMF/OVMF_VARS_4M.fd"), varsf)
     base = [x.replace("%s/disk.img" % ROOT, dimg) for x in BASE]
     cmd = base + ["-machine", case.get("machine", "pc"),
                   "-drive", "if=pflash,format=raw,file=%s" % varsf,

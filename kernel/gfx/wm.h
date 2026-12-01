@@ -17,4 +17,6 @@ int wm_focus(void);
 int wm_window_count(void);
 
 void wm_putc(char ch);
+void wm_term_fast(void);
+void wm_second_tick(void);
 #endif

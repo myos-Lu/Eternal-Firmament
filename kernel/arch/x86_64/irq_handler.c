@@ -33,7 +33,13 @@ void isr_handler(struct regs *r) {
         unsigned char lsr = inb8(0x3FD);
         if ((lsr & 0x01) || !(lsr & 0x40)) idle = 0; else idle++;
         wm_div++;
-        if ((wm_div % 12u) == 0 && idle > 600) wm_tick();
+        {
+            extern void wm_term_fast(void);
+            extern void wm_second_tick(void);
+            if (idle > 3 && (wm_div % 4u) == 0) wm_term_fast();
+            if ((wm_div % 60u) == 0) wm_second_tick();
+        }
+        if ((wm_div % 6u) == 0 && idle > 2) wm_tick();
         outb(0x20, 0x20);
         return;
     }

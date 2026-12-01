@@ -86,6 +86,8 @@ static void draw_desktop(void) {
 
 static char gtext[26][100];
 static int gr, gc;
+static unsigned char row_dirty[26];
+static int row_any;
 
 void wm_putc(char ch) {
     if (ch == '\r') { gc = 0; return; }
@@ -101,30 +103,59 @@ void wm_putc(char ch) {
         }
         gtext[gr][gc++] = ch;
     }
+    row_dirty[gr < 24 ? gr : 23] = 1;
+    row_any = 1;
     if (gr >= 24) {
         for (int r = 1; r < 24; r++)
             for (int c = 0; c < 100; c++) gtext[r-1][c] = gtext[r][c];
         for (int c = 0; c < 100; c++) gtext[23][c] = 0;
         gr = 23;
+        for (int r = 0; r < 24; r++) row_dirty[r] = 1;
     }
 }
 
-static void draw_terminal(struct wm_window *w) {
-    int cols = (w->w - 6) / 8;
-    int rows = (w->h - 30) / 16;
-    if (rows > 24) rows = 24;
-    fb_rect(w->x + 3, w->y + 27, cols * 8, rows * 16, 0x0B1220);
+static int tw_cols(struct wm_window *w) { int c = (w->w - 6) / 8; return c > 99 ? 99 : c; }
+static int tw_rows(struct wm_window *w) { int r = (w->h - 30) / 16; return r > 24 ? 24 : r; }
+
+static void draw_term_row(struct wm_window *w, int r) {
+    int cols = tw_cols(w);
+    fb_rect(w->x + 3, w->y + 29 + r * 16, cols * 8, 16, 0x0B1220);
     char line[160];
-    for (int r = 0; r < rows; r++) {
-        int n = 0;
-        for (int c = 0; c < cols && c < 99; c++) {
-            unsigned char ch = (unsigned char)gtext[r][c];
-            line[n++] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : ' ';
-        }
-        while (n > 0 && line[n-1] == ' ') n--;
-        line[n] = 0;
-        if (n > 0) fb_text(w->x + 3, w->y + 29 + r * 16, line, 0xCFE8FF, 1);
+    int n = 0;
+    for (int c = 0; c < cols && c < 99; c++) {
+        unsigned char ch = (unsigned char)gtext[r][c];
+        line[n++] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : ' ';
     }
+    while (n > 0 && line[n-1] == ' ') n--;
+    line[n] = 0;
+    if (n > 0) fb_text(w->x + 3, w->y + 29 + r * 16, line, 0xCFE8FF, 1);
+}
+
+static void draw_terminal(struct wm_window *w) {
+    int rows = tw_rows(w);
+    fb_rect(w->x + 3, w->y + 27, tw_cols(w) * 8, rows * 16 + 2, 0x0B1220);
+    for (int r = 0; r < rows; r++) draw_term_row(w, r);
+}
+
+static struct wm_window *term_win(void) {
+    for (int i = 0; i < win_count; i++)
+        if (wins[i].used && wins[i].visible && wins[i].kind == WM_KIND_TERM) return &wins[i];
+    return 0;
+}
+
+void wm_term_fast(void) {
+    if (!fb_ready() || in_render || !row_any) return;
+    struct wm_window *w = term_win();
+    if (!w) { row_any = 0; return; }
+    in_render = 1;
+    int rows = tw_rows(w);
+    for (int r = 0; r < rows; r++) {
+        if (!row_dirty[r]) continue;
+        draw_term_row(w, r);
+        row_dirty[r] = 0;
+    }
+    row_any = 0;
+    in_render = 0;
 }
 
 static void draw_window(struct wm_window *w) {
@@ -225,6 +256,31 @@ static void handle_mouse(void) {
 extern int serial_rx_pending(void);
 
 static unsigned quiet;
+
+void wm_second_tick(void) {
+    if (!fb_ready() || in_render) return;
+    int w = fb_width();
+    in_render = 1;
+    fb_rect(w - 330, 0, 330, 32, 0x102333);
+    struct rtc_time rt;
+    rtc_read(&rt);
+    char ck[16];
+    ck[0] = (char)('0' + (rt.hour / 10) % 10); ck[1] = (char)('0' + rt.hour % 10);
+    ck[2] = ':';
+    ck[3] = (char)('0' + (rt.min / 10) % 10); ck[4] = (char)('0' + rt.min % 10);
+    ck[5] = ':';
+    ck[6] = (char)('0' + (rt.sec / 10) % 10); ck[7] = (char)('0' + rt.sec % 10);
+    ck[8] = 0;
+    fb_text(w - 322, 9, ck, 0xBFD9F2, 1);
+    fb_text(w - 230, 9, net_up() ? "net 10.0.2.15 up" : "net offline",
+            net_up() ? 0x7CF2B0 : 0x8FA6B8, 1);
+    for (int i = 0; i < win_count; i++) {
+        struct wm_window *win = &wins[i];
+        if (!win->used || !win->visible || win->kind == WM_KIND_TERM || !win->draw) continue;
+        win->draw(win->x + 3, win->y + 27, win->w - 6, win->h - 30, win->arg);
+    }
+    in_render = 0;
+}
 
 void wm_force_render(void) {
     if (!fb_ready() || in_render) return;
