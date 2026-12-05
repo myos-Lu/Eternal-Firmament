@@ -5,6 +5,7 @@
 
 int ahci_init(void);
 int ahci_ports(void);
+void ahci_stats(uint64_t *reads, uint64_t *writes, uint64_t *rbytes, uint64_t *wbytes);
 int ahci_sig(int port);
 int ahci_read_sector(int port, uint32_t lba, uint8_t *out);
 int ahci_read_block(uint32_t block, void *buf);

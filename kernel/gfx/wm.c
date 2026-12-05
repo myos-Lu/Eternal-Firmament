@@ -16,6 +16,7 @@ struct wm_window {
     const char *title;
     int kind;
     void (*draw)(int x, int y, int w, int h, void *arg);
+    void (*click)(int x, int y, int w, int h, void *arg, int mx, int my);
     void *arg;
 };
 
@@ -38,6 +39,13 @@ void wm_init(void) {
 
 int wm_create_cb(const char *title, int x, int y, int w, int h, int kind,
                  void (*draw)(int, int, int, int, void *), void *arg) {
+    return wm_create_cb2(title, x, y, w, h, kind, draw, arg, 0);
+}
+
+int wm_create_cb2(const char *title, int x, int y, int w, int h, int kind,
+                  void (*draw)(int, int, int, int, void *),
+                  void *arg,
+                  void (*click)(int, int, int, int, void *, int, int)) {
     if (win_count >= WM_MAX_WINDOWS) return -1;
     struct wm_window *n = &wins[win_count];
     n->used = 1;
@@ -48,6 +56,7 @@ int wm_create_cb(const char *title, int x, int y, int w, int h, int kind,
     n->title = title;
     n->kind = kind;
     n->draw = draw;
+    n->click = click;
     n->arg = arg;
     focus_id = win_count;
     win_count++;
@@ -114,6 +123,20 @@ void wm_putc(char ch) {
     }
 }
 
+static int rect_overlap(int ax, int ay, int aw, int ah, int bx, int by, int bw, int bh) {
+    return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+}
+
+static int covered(struct wm_window *w, int x, int y, int ww, int hh) {
+    for (int i = 0; i < win_count; i++) {
+        struct wm_window *o = &wins[i];
+        if (!o->used || !o->visible || o == w) continue;
+        if (o->z <= w->z) continue;
+        if (rect_overlap(x, y, ww, hh, o->x, o->y, o->w, o->h)) return 1;
+    }
+    return 0;
+}
+
 static int tw_cols(struct wm_window *w) { int c = (w->w - 6) / 8; return c > 99 ? 99 : c; }
 static int tw_rows(struct wm_window *w) { int r = (w->h - 30) / 16; return r > 24 ? 24 : r; }
 
@@ -149,10 +172,12 @@ void wm_term_fast(void) {
     if (!w) { row_any = 0; return; }
     in_render = 1;
     int rows = tw_rows(w);
+    int cols = tw_cols(w);
     for (int r = 0; r < rows; r++) {
         if (!row_dirty[r]) continue;
-        draw_term_row(w, r);
         row_dirty[r] = 0;
+        if (covered(w, w->x + 3, w->y + 29 + r * 16, cols * 8, 16)) continue;
+        draw_term_row(w, r);
     }
     row_any = 0;
     in_render = 0;
@@ -209,6 +234,22 @@ static void handle_mouse(void) {
     static int prev_pressed;
 
     if (pressed && !prev_pressed) {
+        int top = -1, topz = -1;
+        for (int i = 0; i < win_count; i++) {
+            struct wm_window *w = &wins[i];
+            if (!w->used || !w->visible) continue;
+            if (!inside(w->x, w->y, w->w, w->h, mx, my)) continue;
+            if (w->z >= topz) { topz = w->z; top = i; }
+        }
+        if (top >= 0 && !inside(wins[top].x, wins[top].y, wins[top].w, 26, mx, my)) {
+            struct wm_window *w = &wins[top];
+            focus_id = top;
+            w->z = 100;
+            if (w->click) w->click(mx - (w->x + 3), my - (w->y + 27), w->w - 6, w->h - 30, w->arg, mx, my);
+            dirty = 1;
+            last_mx = mx; last_my = my; prev_pressed = pressed;
+            return;
+        }
 
         for (int i = win_count - 1; i >= 0; i--) {
             struct wm_window *w = &wins[i];
@@ -302,3 +343,26 @@ void wm_tick(void) {
 }
 
 int wm_window_count(void) { return win_count; }
+
+void wm_set_visible(int id, int v) {
+    if (id < 0 || id >= win_count) return;
+    wins[id].visible = v;
+    dirty = 1;
+}
+
+int wm_window_at(int mx, int my) {
+    int top = -1, topz = -1;
+    for (int i = 0; i < win_count; i++) {
+        if (!wins[i].used || !wins[i].visible) continue;
+        if (!inside(wins[i].x, wins[i].y, wins[i].w, wins[i].h, mx, my)) continue;
+        if (wins[i].z >= topz) { topz = wins[i].z; top = i; }
+    }
+    return top;
+}
+
+void wm_raise(int id) {
+    if (id < 0 || id >= win_count) return;
+    wins[id].z = 100;
+    focus_id = id;
+    dirty = 1;
+}

@@ -11,6 +11,10 @@ extern uintptr_t pmm_alloc_page(void);
 
 static uint64_t code_span = 0;
 
+uint64_t user_image_pages(void) {
+    return code_span ? (code_span + 4095) / 4096 : 0;
+}
+
 static void copy_page(uint64_t phys, char *src, uint64_t len) {
     char *dst = (char *)(uintptr_t)phys;
     for (uint64_t i = 0; i < 4096; i++) dst[i] = 0;

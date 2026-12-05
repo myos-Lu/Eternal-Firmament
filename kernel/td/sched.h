@@ -53,9 +53,29 @@ struct task_struct {
     uint64_t last_raise_tick[UP_SRC_MAX];
     uint64_t last_event_tick;
     uint64_t guard_until;
+    uint64_t cpu_ticks;
+    uint64_t mem_pages;
     int is_idle;
     int is_user;
 };
+
+struct kproc {
+    uint64_t id;
+    uint64_t cpu_ticks;
+    uint64_t mem_pages;
+    uint64_t pillar;
+    int state;
+    int is_idle;
+    int is_user;
+    char name[16];
+};
+
+int sched_proc_list(struct kproc *out, int max);
+int sched_kill(uint64_t id);
+int sched_proc_alive(uint64_t id);
+void sched_proc_account_pages(int pages);
+uint64_t sched_idle_ticks(void);
+uint64_t sched_active_ticks(void);
 
 void task_set_state(task_t *task, task_state_t new_state);
 void task_raise(task_t *task, int src);

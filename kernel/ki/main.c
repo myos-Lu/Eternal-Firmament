@@ -191,6 +191,13 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
         term_set_size((tw - 6) / 8, (th - 30) / 16, 0xCFE8FF, 0x0B1220);
         wm_create_cb("shell", 8, 36, tw, th, WM_KIND_TERM, 0, 0);
         wm_create_cb("SYSTEM", fw - 288, 60, 280, 168, WM_KIND_BLANK, draw_sysmon, 0);
+        {
+            extern int toolbox_create(int x, int y, int w, int h);
+            int th = fh - 236 - 44;
+            if (th < 240) th = fh - 236 - 30;
+            if (th < 180) th = 180;
+            toolbox_create(fw - 288, 236, 280, th);
+        }
         { extern void wm_force_render(void); wm_force_render(); }
         serial_write("FB: graphics ready\r\n");
 
@@ -240,7 +247,11 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
     extern uint64_t user_entry_point(void);
     extern uint64_t user_stack_top(void);
     user_image_load();
-    create_user_task("ushell", user_entry_point(), user_stack_top());
+    task_t *shell_task = create_user_task("ushell", user_entry_point(), user_stack_top());
+    {
+        extern uint64_t user_image_pages(void);
+        if (shell_task) shell_task->mem_pages += user_image_pages();
+    }
 
     __asm__ volatile ("sti");
 

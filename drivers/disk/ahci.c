@@ -143,6 +143,15 @@ static int ahci_setup_port(int p) {
 
 int ahci_last_err;
 
+static uint64_t st_reads, st_writes, st_rbytes, st_wbytes;
+
+void ahci_stats(uint64_t *reads, uint64_t *writes, uint64_t *rbytes, uint64_t *wbytes) {
+    if (reads) *reads = st_reads;
+    if (writes) *writes = st_writes;
+    if (rbytes) *rbytes = st_rbytes;
+    if (wbytes) *wbytes = st_wbytes;
+}
+
 static int ahci_rw(int p, uint32_t lba, uint32_t count, uint8_t *out, int write) {
     uint32_t base = 0x100 + 0x80 * (uint32_t)p;
     if (count == 0 || count > 8) return -4;
@@ -188,6 +197,8 @@ static int ahci_rw(int p, uint32_t lba, uint32_t count, uint8_t *out, int write)
 
     uint32_t tfd = reg_rd(base + 0x20);
     if ((tfd & 0x01u) || (tfd & 0x08u)) { ahci_last_err = 3; return -3; }
+    if (write) { st_writes++; st_wbytes += (uint64_t)count * 512u; }
+    else { st_reads++; st_rbytes += (uint64_t)count * 512u; }
     return 0;
 }
 

@@ -140,6 +140,7 @@ uintptr_t pmm_alloc_page(void) {
     if (frame == (uintptr_t)-1) return 0;
     bitmap_set(frame);
     used_memory += PAGE_SIZE;
+    { extern void sched_proc_account_pages(int); sched_proc_account_pages(1); }
     return frame << PAGE_SHIFT;
 }
 

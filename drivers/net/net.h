@@ -5,7 +5,12 @@
 
 #define NET_IP(a,b,c,d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
 
+struct net_stat {
+    uint64_t rx_packets, rx_bytes, tx_packets, tx_bytes;
+};
+
 int net_init(void);
+void net_stats(struct net_stat *out);
 int net_up(void);
 void net_mac(uint8_t out[6]);
 uint32_t net_ip(void);

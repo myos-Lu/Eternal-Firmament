@@ -95,6 +95,8 @@ static task_t *alloc_task_slot(const char *name, void (*entry)(void), int is_idl
     task->last_change_tick = g_ticks;
     task->last_event_tick = (uint64_t)-1;
     task->guard_until = 0;
+    task->cpu_ticks = 0;
+    task->mem_pages = 2;
     task->is_idle = is_idle;
     task->is_user = 0;
 
@@ -125,6 +127,7 @@ task_t *create_user_task(const char *name, uint64_t entry, uint64_t stack_top) {
     t->saved_context.ss = 0x23;
     t->saved_context.rsp = stack_top;
     t->saved_context.rflags = 0x202;
+    t->mem_pages += 16;
     return t;
 }
 
@@ -199,8 +202,13 @@ static void reap_dead_tasks(void) {
         if (t->state != TASK_DEAD) continue;
         if (t->is_idle) continue;
 
+        int others = 0;
+        for (int j = 0; j < MAX_TASKS; j++) {
+            task_t *o = task_table[j];
+            if (o && o != t && o->is_user && o->state != TASK_DEAD) others = 1;
+        }
         uintptr_t stack_base = (uintptr_t)t->stack - KSTACK_SIZE;
-        if (t->is_user) user_image_unload();
+        if (t->is_user && !others) user_image_unload();
         task_table[i] = NULL;
         pmm_free_page(stack_base);
         pmm_free_page((uintptr_t)t);
@@ -358,8 +366,10 @@ void sched_tick(struct regs *r) {
             task_wake(t);
     }
 
-    if (current_task && current_task->state == TASK_RUNNING)
+    if (current_task && current_task->state == TASK_RUNNING) {
+        current_task->cpu_ticks++;
         task_tick(current_task);
+    }
 
     wait_compensate();
 
@@ -410,4 +420,56 @@ void sched_task_stat(struct task_stat *out) {
 
 uint64_t sched_ticks(void) {
     return g_ticks;
+}
+
+int sched_proc_list(struct kproc *out, int max) {
+    int n = 0;
+    for (int i = 0; i < MAX_TASKS && n < max; i++) {
+        task_t *t = task_table[i];
+        if (!t) continue;
+        out[n].id = (uint64_t)i;
+        out[n].cpu_ticks = t->cpu_ticks;
+        out[n].mem_pages = t->mem_pages;
+        out[n].pillar = (uint64_t)t->pillar_height;
+        out[n].state = (int)t->state;
+        out[n].is_idle = t->is_idle;
+        out[n].is_user = t->is_user;
+        for (int k = 0; k < 16; k++) out[n].name[k] = 0;
+        for (int k = 0; k < 15 && t->name[k]; k++) out[n].name[k] = t->name[k];
+        n++;
+    }
+    return n;
+}
+
+int sched_kill(uint64_t id) {
+    if (id >= MAX_TASKS) return -1;
+    task_t *t = task_table[id];
+    if (!t || t->is_idle) return -1;
+    if (t->state == TASK_DEAD) return -1;
+    t->state = TASK_DEAD;
+    if (t == current_task) return 0;
+    return 0;
+}
+
+int sched_proc_alive(uint64_t id) {
+    if (id >= MAX_TASKS) return 0;
+    task_t *t = task_table[id];
+    return t && t->state != TASK_DEAD ? 1 : 0;
+}
+
+void sched_proc_account_pages(int pages) {
+    if (current_task && pages > 0) current_task->mem_pages += (uint64_t)pages;
+}
+
+uint64_t sched_idle_ticks(void) {
+    for (int i = 0; i < task_count; i++) {
+        task_t *t = task_table[i];
+        if (t && t->is_idle) return t->cpu_ticks;
+    }
+    return 0;
+}
+
+uint64_t sched_active_ticks(void) {
+    uint64_t idle = sched_idle_ticks();
+    return g_ticks > idle ? g_ticks - idle : 0;
 }

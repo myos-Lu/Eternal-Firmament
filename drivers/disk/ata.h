@@ -11,5 +11,6 @@ void ata_select(int idx);
 int ata_read_block(uint32_t block, void *buf);
 int ata_write_block(uint32_t block, const void *buf);
 int ata_flush(void);
+void blk_stats(uint64_t *reads, uint64_t *writes, uint64_t *rbytes, uint64_t *wbytes);
 
 #endif

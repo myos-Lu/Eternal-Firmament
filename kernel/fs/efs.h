@@ -36,6 +36,14 @@ struct efs_super {
     uint8_t  pad[EFS_BLOCK_SIZE - 64];
 };
 
+struct efs_volume_stat {
+    uint32_t mounted;
+    uint32_t total_blocks, free_blocks, block_size;
+    uint32_t inodes, free_inodes, mount_count, dirty;
+};
+
+void efs_stats(struct efs_volume_stat *out);
+
 struct efs_inode {
     uint16_t mode;
     uint16_t nlink;

@@ -188,6 +188,15 @@ int net_init(void) {
     return ready ? 0 : -1;
 }
 
+static uint64_t st_rx_pkt, st_rx_byte, st_tx_pkt, st_tx_byte;
+
+void net_stats(struct net_stat *out) {
+    out->rx_packets = st_rx_pkt;
+    out->rx_bytes = st_rx_byte;
+    out->tx_packets = st_tx_pkt;
+    out->tx_bytes = st_tx_byte;
+}
+
 int net_up(void) { return ready; }
 void net_mac(uint8_t out[6]) { for (int i = 0; i < 6; i++) out[i] = mac_addr[i]; }
 uint32_t net_ip(void) { return local_ip; }
@@ -207,6 +216,8 @@ static void net_send(const uint8_t *frame, int len) {
         delay(10);
     }
     tx_cur = (tx_cur + 1) & 3;
+    st_tx_pkt++;
+    st_tx_byte += (uint64_t)len;
 }
 
 static int net_recv(uint8_t *out, int max) {
@@ -227,6 +238,8 @@ static int net_recv(uint8_t *out, int max) {
     for (int i = 0; i < n; i++)
         out[i] = rx_ring[(rx_pos + 4 + (uint32_t)i) & (rx_size - 1)];
 
+    st_rx_pkt++;
+    st_rx_byte += (uint64_t)n;
     rx_pos = (rx_pos + 4 + ((len + 3) & ~3u)) & (rx_size - 1);
     outw_(iob + R_RXBUFP, (uint16_t)(rx_pos - 16));
     return n;

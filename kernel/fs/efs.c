@@ -28,6 +28,18 @@ static struct bc_slot bc[BC_SLOTS];
 static uint64_t bc_clock;
 static struct efs_super g_sb;
 static int g_mounted;
+
+void efs_stats(struct efs_volume_stat *out) {
+    if (!out) return;
+    out->mounted = g_mounted;
+    out->total_blocks = g_sb.total_blocks;
+    out->free_blocks = g_sb.free_blocks;
+    out->block_size = g_sb.block_size;
+    out->inodes = g_sb.inode_count;
+    out->free_inodes = g_sb.free_inodes;
+    out->mount_count = g_sb.mount_count;
+    out->dirty = g_sb.dirty;
+}
 static int g_ro;
 
 static uint32_t g_used_map[EFS_BLOCK_SIZE / 4];

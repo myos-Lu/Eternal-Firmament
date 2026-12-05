@@ -38,6 +38,7 @@ static uint16_t g_base;
 static uint16_t g_ctrl;
 static uint8_t  g_drive;
 static int      g_ready;
+static uint64_t pio_reads, pio_writes, pio_rbytes, pio_wbytes;
 static int      g_ahci = -1;
 static int      g_ahci_n;
 
@@ -181,7 +182,18 @@ int ata_read_block(uint32_t block, void *buf) {
         for (int i = 0; i < 256; i++) dst[s * 256 + i] = inw(base + ATA_REG_DATA);
         if (ata_wait(base, ctrl, 0) != 0) return -1;
     }
+    pio_reads++;
+    pio_rbytes += ATA_BLOCK_SIZE;
     return 0;
+}
+
+void blk_stats(uint64_t *reads, uint64_t *writes, uint64_t *rbytes, uint64_t *wbytes) {
+    uint64_t ar = 0, aw = 0, arb = 0, awb = 0;
+    ahci_stats(&ar, &aw, &arb, &awb);
+    if (reads)  *reads  = ar + pio_reads;
+    if (writes) *writes = aw + pio_writes;
+    if (rbytes) *rbytes = arb + pio_rbytes;
+    if (wbytes) *wbytes = awb + pio_wbytes;
 }
 
 int ata_write_block(uint32_t block, const void *buf) {
@@ -228,6 +240,8 @@ int ata_write_block(uint32_t block, const void *buf) {
             return -1;
         }
     }
+    pio_writes++;
+    pio_wbytes += ATA_BLOCK_SIZE;
     return 0;
 }
 

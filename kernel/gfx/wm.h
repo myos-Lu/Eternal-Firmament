@@ -11,6 +11,13 @@
 void wm_init(void);
 int wm_create_cb(const char *title, int x, int y, int w, int h, int kind,
                  void (*draw)(int x, int y, int w, int h, void *arg), void *arg);
+int wm_create_cb2(const char *title, int x, int y, int w, int h, int kind,
+                  void (*draw)(int x, int y, int w, int h, void *arg),
+                  void *arg,
+                  void (*click)(int x, int y, int w, int h, void *arg, int mx, int my));
+void wm_set_visible(int id, int v);
+int  wm_window_at(int mx, int my);
+void wm_raise(int id);
 void wm_invalidate(void);
 void wm_tick(void);
 int wm_focus(void);
