@@ -59,6 +59,22 @@ users/public/    用户态 shell（ring3）、最小探针程序与构建脚本
 - **阻塞读键**：缓冲区空就登记等待者并 `task_block`，键盘中断压字符后唤醒——空闲时 CPU 约 2%。
 - **任务回收**：`DEAD` 任务保留表项，由下一次调度从别的栈上 `reap`，把 `task_t` 与 4KB 内核栈两页还给 PMM，槽位随之复用（40 轮压测内存零增长）。
 
+## 系统工具箱
+
+桌面右下角常驻一个原生 GUI 窗口 `TOOLBOX`（`kernel/gfx/toolbox.c`，纯内核态绘制，不跑 HTML、不跑脚本）。左栏 58px 竖排页签，鼠标点一下就换页：
+
+| 页 | 内容 |
+| --- | --- |
+| PERF | CPU / 内存 / 磁盘占用条，网络实时速率，任务数 |
+| TASK | 进程表（ID / 名称 / CPU% / 内存），点一行选中，再点结束；`idle` 与 `ushell` 标记为系统任务不可杀 |
+| DISK | EF-FS 卷统计（块、索引、挂载次数、dirty）+ 块设备读写 ops / 字节 / 速率 |
+| NET | 链路、MAC、IP、网关 + 收发累计与速率 + 协议栈状态 |
+| SYS | CPUID 品牌串、核心数、内存、分辨率、uptime、页数、任务数 |
+| TIME | 大号时钟 + 日期 + 星期 + uptime + 秒表（START / RESET / RESTART） |
+| CALC | 4×4 虚拟计算器，整数四则 |
+
+支撑它的是内核侧新增的记账：`sched` 每任务 `cpu_ticks` / `mem_pages` 与 `sched_proc_list/kill`，`pmm` 按任务记页，`ata`/`ahci` 块设备计数，`net` 收发计数，`efs` 卷统计；窗口系统补了客户区点击回调、可见性与遮挡裁剪。
+
 ## 文档
 
 - `FIXES.md` — 早期三个 bug（抢占丢现场、光柱衰减到 0、固件遗留向量）的取证与修法
