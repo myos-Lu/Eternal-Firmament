@@ -21,7 +21,11 @@ static const uint64_t up_cool[UP_SRC_MAX]  = { 5, 100, 1000, 20 };
 #define KSTACK_SIZE 16384
 
 static void idle_task(void) {
-    while (1) __asm__ volatile ("sti; hlt");
+    extern void wm_frame(void);
+    while (1) {
+        __asm__ volatile ("sti; hlt");
+        wm_frame();
+    }
 }
 
 void pic_init(void) {
@@ -56,7 +60,7 @@ static task_t *alloc_task_slot(const char *name, void (*entry)(void), int is_idl
     task_t *task = (task_t*)pmm_alloc_page();
     if (!task) return NULL;
 
-    uint64_t *stack_alloc = (uint64_t*)pmm_alloc_page();
+    uint64_t *stack_alloc = (uint64_t*)pmm_alloc_pages(KSTACK_SIZE / 4096);
     if (!stack_alloc) return NULL;
     uint64_t stack_top = (uint64_t)stack_alloc + KSTACK_SIZE;
 
@@ -210,7 +214,7 @@ static void reap_dead_tasks(void) {
         uintptr_t stack_base = (uintptr_t)t->stack - KSTACK_SIZE;
         if (t->is_user && !others) user_image_unload();
         task_table[i] = NULL;
-        pmm_free_page(stack_base);
+        pmm_free_pages(stack_base, KSTACK_SIZE / 4096);
         pmm_free_page((uintptr_t)t);
     }
 }

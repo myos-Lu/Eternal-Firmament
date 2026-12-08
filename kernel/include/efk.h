@@ -65,6 +65,9 @@ struct task_stat {
 
 void pmm_init_hardcoded(void);
 uintptr_t pmm_alloc_page(void);
+uintptr_t pmm_alloc_pages(size_t n);
+void pmm_free_page(uintptr_t phys);
+void pmm_free_pages(uintptr_t phys, size_t n);
 void pmm_free_page(uintptr_t phys);
 size_t pmm_total_memory(void);
 size_t pmm_used_memory(void);

@@ -1,4 +1,6 @@
 #include "wm.h"
+#include "keycode.h"
+#include "launcher.h"
 #include "rtc.h"
 #include "mouse.h"
 #include "../../drivers/net/net.h"
@@ -17,6 +19,9 @@ struct wm_window {
     int kind;
     void (*draw)(int x, int y, int w, int h, void *arg);
     void (*click)(int x, int y, int w, int h, void *arg, int mx, int my);
+    int (*key)(int code, void *arg);
+    void (*tick)(void *arg);
+    int live;
     void *arg;
 };
 
@@ -25,6 +30,10 @@ static int win_count;
 static int focus_id;
 static int dirty = 1;
 static int in_render;
+static int z_seq = 1;
+static uint64_t frame_ticks;
+static uint64_t frames_drawn;
+static int clock_due;
 static int last_mx = -1, last_my = -1;
 
 static int inside(int x, int y, int w, int h, int px, int py) {
@@ -33,6 +42,7 @@ static int inside(int x, int y, int w, int h, int px, int py) {
 
 void wm_init(void) {
     win_count = 0;
+    z_seq = 1;
     focus_id = -1;
     dirty = 1;
 }
@@ -42,21 +52,26 @@ int wm_create_cb(const char *title, int x, int y, int w, int h, int kind,
     return wm_create_cb2(title, x, y, w, h, kind, draw, arg, 0);
 }
 
-int wm_create_cb2(const char *title, int x, int y, int w, int h, int kind,
+int wm_create_cb3(const char *title, int x, int y, int w, int h, int kind,
                   void (*draw)(int, int, int, int, void *),
                   void *arg,
-                  void (*click)(int, int, int, int, void *, int, int)) {
+                  void (*click)(int, int, int, int, void *, int, int),
+                  int (*key)(int, void *),
+                  void (*tick)(void *), int live) {
     if (win_count >= WM_MAX_WINDOWS) return -1;
     struct wm_window *n = &wins[win_count];
     n->used = 1;
     n->x = x; n->y = y; n->w = w; n->h = h;
-    n->z = win_count;
+    n->z = z_seq++;
     n->visible = 1;
     n->dragging = 0;
     n->title = title;
     n->kind = kind;
     n->draw = draw;
     n->click = click;
+    n->key = key;
+    n->tick = tick;
+    n->live = live;
     n->arg = arg;
     focus_id = win_count;
     win_count++;
@@ -64,8 +79,65 @@ int wm_create_cb2(const char *title, int x, int y, int w, int h, int kind,
     return win_count - 1;
 }
 
+int wm_create_cb2(const char *title, int x, int y, int w, int h, int kind,
+                  void (*draw)(int, int, int, int, void *),
+                  void *arg,
+                  void (*click)(int, int, int, int, void *, int, int)) {
+    return wm_create_cb3(title, x, y, w, h, kind, draw, arg, click, 0, 0, 0);
+}
+
+void wm_show(int id, int v) {
+    if (id < 0 || id >= win_count) return;
+    wins[id].visible = v;
+    if (v) { wins[id].z = z_seq++; focus_id = id; }
+    dirty = 1;
+}
+
+int wm_visible(int id) {
+    if (id < 0 || id >= win_count) return 0;
+    return wins[id].visible;
+}
+
+void wm_toggle_visible(int id) {
+    if (id < 0 || id >= win_count) return;
+    wm_show(id, !wins[id].visible);
+}
+
+void wm_move(int id, int x, int y) {
+    if (id < 0 || id >= win_count) return;
+    wins[id].x = x;
+    wins[id].y = y;
+    dirty = 1;
+}
+
 void wm_invalidate(void) { dirty = 1; }
 int wm_focus(void) { return focus_id; }
+
+static int fps_val;
+static uint64_t fps_tick_mark;
+static uint64_t fps_frame_mark;
+
+int wm_fps(void) { return fps_val; }
+
+int wm_key(int code) {
+    if (code == KEY_TAB) {
+        int start = focus_id + 1;
+        for (int i = 0; i < win_count; i++) {
+            int id = (start + i) % win_count;
+            if (!wins[id].used || !wins[id].visible) continue;
+            focus_id = id;
+            wins[id].z = z_seq++;
+            dirty = 1;
+            return 1;
+        }
+        return 1;
+    }
+    if (focus_id < 0 || focus_id >= win_count) return 0;
+    struct wm_window *w = &wins[focus_id];
+    if (!w->used || !w->visible) return 0;
+    if (w->key) return w->key(code, w->arg);
+    return 0;
+}
 
 static void draw_desktop(void) {
     int h = fb_height();
@@ -89,8 +161,7 @@ static void draw_desktop(void) {
     } else {
         fb_text(w - 230, 9, "net offline", 0x8FA6B8, 1);
     }
-    fb_rect(0, h - 26, w, 26, 0x101E2C);
-    fb_text(12, h - 19, "drag title bars  |  keyboard goes to ring3 shell", 0x6C8CA8, 1);
+    launcher_draw(w, h);
 }
 
 static char gtext[26][100];
@@ -185,7 +256,9 @@ void wm_term_fast(void) {
 
 static void draw_window(struct wm_window *w) {
     int x = w->x, y = w->y, ww = w->w, hh = w->h;
-    fb_rect_alpha(x + 6, y + 8, ww, hh, 0x000000, 60);
+    fb_clip_push(x, y, ww + 6, hh + 8);
+    fb_rect_alpha(x + ww, y + 8, 6, hh, 0x000000, 60);
+    fb_rect_alpha(x + 6, y + hh, ww, 8, 0x000000, 60);
     fb_rect(x, y, ww, hh, 0x101E2C);
     uint32_t border = (w == &wins[focus_id]) ? 0x63D0FF : 0x3A6580;
     fb_rect(x, y, ww, 2, border);
@@ -196,7 +269,10 @@ static void draw_window(struct wm_window *w) {
     fb_text(x + 8, y + 7, w->title, 0xF2FBFF, 1);
     fb_rect(x + 2, y + 26, ww - 4, hh - 28, 0x0B1220);
     if (w->kind == WM_KIND_TERM) draw_terminal(w);
-    else if (w->draw) w->draw(x + 3, y + 27, ww - 6, hh - 30, w->arg);
+    else if (w->draw) {
+        w->draw(x + 3, y + 27, ww - 6, hh - 30, w->arg);
+    }
+    fb_clip_pop();
 }
 
 static void draw_cursor(int mx, int my) {
@@ -215,7 +291,8 @@ static void draw_cursor(int mx, int my) {
     }
 }
 
-static void render(void) {
+static void render_body(void) {
+    fb_clip_clear();
     draw_desktop();
     int order[WM_MAX_WINDOWS];
     int n = 0;
@@ -225,8 +302,45 @@ static void render(void) {
             int t = order[j]; order[j] = order[j-1]; order[j-1] = t;
         }
     for (int i = 0; i < n; i++) draw_window(&wins[order[i]]);
+}
+
+static void render(void) {
+    render_body();
     draw_cursor(mouse_x(), mouse_y());
 }
+
+static int overlap(int ax, int ay, int aw, int ah, int bx, int by, int bw, int bh) {
+    return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+}
+
+static void render_region(int x, int y, int w, int h) {
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > fb_width()) w = fb_width() - x;
+    if (y + h > fb_height()) h = fb_height() - y;
+    if (w <= 0 || h <= 0) return;
+    fb_clip_set(x, y, w, h);
+    fb_rect(0, 0, fb_width(), fb_height(), 0x0A1522);
+    if (overlap(x, y, w, h, 0, 0, fb_width(), 44) || overlap(x, y, w, h, 0, fb_height() - 28, fb_width(), 28)) {
+        draw_desktop();
+    }
+    int order[WM_MAX_WINDOWS];
+    int n = 0;
+    for (int i = 0; i < win_count; i++) {
+        struct wm_window *o = &wins[i];
+        if (!o->used || !o->visible) continue;
+        if (!overlap(x, y, w, h, o->x, o->y, o->w + 6, o->h + 8)) continue;
+        order[n++] = i;
+    }
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0 && wins[order[j]].z < wins[order[j-1]].z; j--) {
+            int t = order[j]; order[j] = order[j-1]; order[j-1] = t;
+        }
+    for (int i = 0; i < n; i++) draw_window(&wins[order[i]]);
+    draw_cursor(mouse_x(), mouse_y());
+    fb_clip_clear();
+}
+
 
 static void handle_mouse(void) {
     int mx = mouse_x(), my = mouse_y();
@@ -234,6 +348,10 @@ static void handle_mouse(void) {
     static int prev_pressed;
 
     if (pressed && !prev_pressed) {
+        if (my >= fb_height() - 28 && launcher_click(mx, my)) {
+            last_mx = mx; last_my = my; prev_pressed = pressed;
+            return;
+        }
         int top = -1, topz = -1;
         for (int i = 0; i < win_count; i++) {
             struct wm_window *w = &wins[i];
@@ -244,7 +362,7 @@ static void handle_mouse(void) {
         if (top >= 0 && !inside(wins[top].x, wins[top].y, wins[top].w, 26, mx, my)) {
             struct wm_window *w = &wins[top];
             focus_id = top;
-            w->z = 100;
+            w->z = z_seq++;
             if (w->click) w->click(mx - (w->x + 3), my - (w->y + 27), w->w - 6, w->h - 30, w->arg, mx, my);
             dirty = 1;
             last_mx = mx; last_my = my; prev_pressed = pressed;
@@ -256,7 +374,7 @@ static void handle_mouse(void) {
             if (!w->used || !w->visible) continue;
             if (inside(w->x, w->y, w->w, 26, mx, my)) {
                 focus_id = i;
-                wins[i].z = 100;
+                wins[i].z = z_seq++;
                 w->dragging = 1;
                 w->drag_dx = mx - w->x;
                 w->drag_dy = my - w->y;
@@ -323,6 +441,56 @@ void wm_second_tick(void) {
     in_render = 0;
 }
 
+void wm_irq_tick(void) {
+    frame_ticks++;
+    if ((frame_ticks % 60u) == 0) clock_due = 1;
+}
+
+static uint64_t loop_count;
+
+void wm_frame(void) {
+    if (!fb_ready() || in_render) return;
+    loop_count++;
+    if (frame_ticks - fps_tick_mark >= 100) {
+        uint64_t dt = frame_ticks - fps_tick_mark;
+        fps_val = (int)((loop_count - fps_frame_mark) * 100 / dt);
+        fps_tick_mark = frame_ticks;
+        fps_frame_mark = loop_count;
+    }
+    handle_mouse();
+    if (serial_rx_pending()) return;
+    int have_live = 0;
+    for (int i = 0; i < win_count; i++) {
+        struct wm_window *w = &wins[i];
+        if (!w->used || !w->visible || !w->live || !w->tick) continue;
+        w->tick(w->arg);
+        have_live = 1;
+    }
+    if (term_dirty()) wm_term_fast();
+    if (clock_due) {
+        clock_due = 0;
+        wm_second_tick();
+    }
+    if (!dirty && !have_live) return;
+    in_render = 1;
+    if (dirty || !have_live) {
+        dirty = 0;
+        term_clear_dirty();
+        render();
+    } else {
+        for (int i = 0; i < win_count; i++) {
+            struct wm_window *w = &wins[i];
+            if (!w->used || !w->visible || !w->live || !w->tick) continue;
+            render_region(w->x - 4, w->y - 4, w->w + 14, w->h + 18);
+        }
+    }
+    in_render = 0;
+    frames_drawn++;
+}
+
+uint64_t wm_frame_count(void) { return frames_drawn; }
+uint64_t wm_tick_count(void) { return frame_ticks; }
+
 void wm_force_render(void) {
     if (!fb_ready() || in_render) return;
     in_render = 1;
@@ -362,7 +530,7 @@ int wm_window_at(int mx, int my) {
 
 void wm_raise(int id) {
     if (id < 0 || id >= win_count) return;
-    wins[id].z = 100;
+    wins[id].z = z_seq++;
     focus_id = id;
     dirty = 1;
 }

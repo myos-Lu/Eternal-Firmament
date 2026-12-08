@@ -1,4 +1,7 @@
 #include "keyboard.h"
+#include "keycode.h"
+
+extern int wm_key(int code);
 
 extern void task_wake_now(task_t *t);
 
@@ -135,14 +138,25 @@ void keyboard_interrupt_handler(void) {
     if (e0_prefix) {
         e0_prefix = 0;
         if (scancode == 0x1D) { ctrl_down = 1; return; }
-        if (scancode == 0x48) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('A'); }
-        else if (scancode == 0x50) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('B'); }
-        else if (scancode == 0x4B) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('D'); }
-        else if (scancode == 0x4D) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('C'); }
-        else if (scancode == 0x47) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('H'); }
-        else if (scancode == 0x4F) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('F'); }
-        else if (scancode == 0x53) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('3'); keyboard_putchar('~'); }
+        int code = 0;
+        if (scancode == 0x48) code = KEY_UP;
+        else if (scancode == 0x50) code = KEY_DOWN;
+        else if (scancode == 0x4B) code = KEY_LEFT;
+        else if (scancode == 0x4D) code = KEY_RIGHT;
+        else if (scancode == 0x47) code = KEY_HOME;
+        else if (scancode == 0x4F) code = KEY_END;
+        else if (scancode == 0x53) code = KEY_DEL;
+        else if (scancode == 0x49) code = KEY_PGUP;
+        else if (scancode == 0x51) code = KEY_PGDN;
         else return;
+        if (wm_key(code)) return;
+        if (code == KEY_UP) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('A'); }
+        else if (code == KEY_DOWN) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('B'); }
+        else if (code == KEY_LEFT) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('D'); }
+        else if (code == KEY_RIGHT) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('C'); }
+        else if (code == KEY_HOME) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('H'); }
+        else if (code == KEY_END) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('F'); }
+        else if (code == KEY_DEL) { keyboard_putchar(0x1B); keyboard_putchar('['); keyboard_putchar('3'); keyboard_putchar('~'); }
         if (kbd_waiter) {
             task_t *w = kbd_waiter;
             kbd_waiter = NULL;
@@ -154,6 +168,10 @@ void keyboard_interrupt_handler(void) {
     char ch = scancode_to_ascii(scancode);
     if (ctrl_down && ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 1);
     if (ctrl_down && ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 1);
+    if (ch == '\t') {
+        if (wm_key(KEY_TAB)) return;
+    }
+    if (ch != 0 && wm_key((int)(unsigned char)ch)) return;
     if (ch != 0) keyboard_putchar(ch);
     if (kbd_waiter) {
         task_t *w = kbd_waiter;

@@ -144,6 +144,29 @@ uintptr_t pmm_alloc_page(void) {
     return frame << PAGE_SHIFT;
 }
 
+uintptr_t pmm_alloc_pages(size_t n) {
+    if (n == 0) return 0;
+    if (n == 1) return pmm_alloc_page();
+    size_t start = first_free_frame;
+    while (start + n <= total_frames) {
+        size_t i = 0;
+        while (i < n && !bitmap_test(start + i)) i++;
+        if (i == n) {
+            for (size_t j = 0; j < n; j++) bitmap_set(start + j);
+            used_memory += PAGE_SIZE * n;
+            { extern void sched_proc_account_pages(int); sched_proc_account_pages((int)n); }
+            first_free_frame = start + n;
+            return start << PAGE_SHIFT;
+        }
+        start += i + 1;
+    }
+    return 0;
+}
+
+void pmm_free_pages(uintptr_t phys, size_t n) {
+    for (size_t i = 0; i < n; i++) pmm_free_page(phys + i * PAGE_SIZE);
+}
+
 void pmm_free_page(uintptr_t phys) {
     uintptr_t frame = phys >> PAGE_SHIFT;
     bitmap_clear(frame);

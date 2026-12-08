@@ -101,6 +101,18 @@ void serial_write(const char *s) {
     }
 }
 
+void serial_dbg(const char *s) {
+    while (*s) serial_putc(*s++);
+}
+
+void serial_dbg_hex(uint64_t val) {
+    char buf[17];
+    const char hex[] = "0123456789ABCDEF";
+    for (int i = 0; i < 16; i++) buf[i] = hex[(val >> (60 - i * 4)) & 0xF];
+    buf[16] = 0;
+    serial_dbg(buf);
+}
+
 int serial_rx_pending(void) {
     return (inb(COM1 + 5) & 0x01) != 0;
 }
@@ -186,6 +198,7 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
         wm_init();
         int fw = fb_width(), fh = fb_height();
         int tw = fw - 300, th = fh - 80;
+        if (tw > 640) tw = 640;
         if (tw < 400) tw = fw - 8;
         if (th < 300) th = fh - 36;
         term_set_size((tw - 6) / 8, (th - 30) / 16, 0xCFE8FF, 0x0B1220);
@@ -235,6 +248,30 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
         serial_write("EF-FS: ready\r\n");
 
     ast_init();
+
+    {
+        extern int reg_init(void);
+        extern void launcher_init(void);
+        extern void launcher_bind(int slot, int win_id);
+        extern int regedit_create(int x, int y, int w, int h);
+        extern int pong_create(int x, int y, int w, int h);
+        extern void wm_show(int id, int v);
+        extern void wm_raise(int id);
+        reg_init();
+        launcher_init();
+        int wid_reg = regedit_create(fb_width() - 470, 104, 460, 340);
+        int wid_game = pong_create(60, 180, 380, 260);
+        wm_show(wid_reg, 0);
+        wm_show(wid_game, 0);
+        launcher_bind(0, 0);
+        launcher_bind(1, 1);
+        launcher_bind(2, 2);
+        launcher_bind(3, wid_reg);
+        launcher_bind(4, wid_game);
+        wm_raise(0);
+        serial_write("REG: registry ready\r\n");
+        serial_write("UI: launcher dock ready\r\n");
+    }
 
     if (net_init() == 0) {
         uint64_t cyc = 0;

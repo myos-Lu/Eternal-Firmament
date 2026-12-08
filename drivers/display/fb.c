@@ -80,6 +80,7 @@ uint32_t *fb_pixels(void) { return g_pix; }
 int fb_pitch_px(void) { return g_pitch; }
 
 static int g_bgr = 1;
+static int clip_x, clip_y, clip_w, clip_h;
 
 static uint32_t map_color(uint32_t rgb) {
     if (!g_bgr) return rgb;
@@ -98,6 +99,7 @@ int fb_init(struct boot_info *info) {
     uint64_t fb_base = (uint64_t)(uintptr_t)g_pix;
     uint64_t fb_bytes = (uint64_t)g_pitch * 4 * (uint64_t)g_h;
     mmu_map_mmio(fb_base, fb_bytes + 0x200000);
+    clip_x = 0; clip_y = 0; clip_w = g_w; clip_h = g_h;
     g_ready = 1;
     return 0;
 }
@@ -108,9 +110,58 @@ void fb_clear(uint32_t rgb) {
         for (int x = 0; x < g_w; x++) g_pix[y * g_pitch + x] = map_color(rgb);
 }
 
+void fb_clip_set(int x, int y, int w, int h) {
+    clip_x = x; clip_y = y; clip_w = w; clip_h = h;
+}
+
+static int clip_stk[8][4];
+static int clip_depth;
+
+void fb_clip_push(int x, int y, int w, int h) {
+    if (clip_depth < 8) {
+        clip_stk[clip_depth][0] = clip_x;
+        clip_stk[clip_depth][1] = clip_y;
+        clip_stk[clip_depth][2] = clip_w;
+        clip_stk[clip_depth][3] = clip_h;
+        clip_depth++;
+    }
+    int x0 = x > clip_x ? x : clip_x;
+    int y0 = y > clip_y ? y : clip_y;
+    int x1 = (x + w) < (clip_x + clip_w) ? (x + w) : (clip_x + clip_w);
+    int y1 = (y + h) < (clip_y + clip_h) ? (y + h) : (clip_y + clip_h);
+    clip_x = x0; clip_y = y0;
+    clip_w = x1 - x0; if (clip_w < 0) clip_w = 0;
+    clip_h = y1 - y0; if (clip_h < 0) clip_h = 0;
+}
+
+void fb_clip_pop(void) {
+    if (clip_depth <= 0) return;
+    clip_depth--;
+    clip_x = clip_stk[clip_depth][0];
+    clip_y = clip_stk[clip_depth][1];
+    clip_w = clip_stk[clip_depth][2];
+    clip_h = clip_stk[clip_depth][3];
+}
+
+void fb_clip_get(int *x, int *y, int *w, int *h) {
+    *x = clip_x; *y = clip_y; *w = clip_w; *h = clip_h;
+}
+
+void fb_clip_clear(void) {
+    clip_x = 0; clip_y = 0; clip_w = g_w; clip_h = g_h;
+}
+
+static void clip_cut(int *x, int *y, int *w, int *h) {
+    if (*x < clip_x) { *w += *x - clip_x; *x = clip_x; }
+    if (*y < clip_y) { *h += *y - clip_y; *y = clip_y; }
+    if (*x + *w > clip_x + clip_w) *w = clip_x + clip_w - *x;
+    if (*y + *h > clip_y + clip_h) *h = clip_y + clip_h - *y;
+}
+
 void fb_pixel(int x, int y, uint32_t rgb) {
     if (!g_ready || x < 0 || y < 0 || x >= g_w || y >= g_h) return;
-    g_pix[y * g_pitch + x] = rgb;
+    if (x < clip_x || y < clip_y || x >= clip_x + clip_w || y >= clip_y + clip_h) return;
+    g_pix[y * g_pitch + x] = map_color(rgb);
 }
 
 void fb_rect(int x, int y, int w, int h, uint32_t rgb) {
@@ -119,10 +170,18 @@ void fb_rect(int x, int y, int w, int h, uint32_t rgb) {
     if (y < 0) { h += y; y = 0; }
     if (x + w > g_w) w = g_w - x;
     if (y + h > g_h) h = g_h - y;
+    clip_cut(&x, &y, &w, &h);
     if (w <= 0 || h <= 0) return;
+    uint32_t c = map_color(rgb);
+    uint64_t c2 = ((uint64_t)c << 32) | (uint64_t)c;
     for (int j = 0; j < h; j++) {
         uint32_t *row = g_pix + (y + j) * g_pitch + x;
-        for (int i = 0; i < w; i++) row[i] = map_color(rgb);
+        int i = 0;
+        if (((uintptr_t)row) & 7) { row[0] = c; i = 1; }
+        uint64_t *row8 = (uint64_t *)(row + i);
+        int n8 = (w - i) >> 1;
+        for (int k = 0; k < n8; k++) row8[k] = c2;
+        if ((w - i) & 1) row[w - 1] = c;
     }
 }
 
@@ -132,16 +191,19 @@ void fb_rect_alpha(int x, int y, int w, int h, uint32_t rgb, uint8_t alpha) {
     if (y < 0) { h += y; y = 0; }
     if (x + w > g_w) w = g_w - x;
     if (y + h > g_h) h = g_h - y;
+    clip_cut(&x, &y, &w, &h);
     if (w <= 0 || h <= 0) return;
     int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+    uint32_t a = alpha, inv = 255 - alpha;
+    uint32_t ra = r * a, ga = g * a, ba = b * a;
     for (int j = 0; j < h; j++) {
         uint32_t *row = g_pix + (y + j) * g_pitch + x;
         for (int i = 0; i < w; i++) {
             uint32_t p = row[i];
-            int pr = (p >> 16) & 0xFF, pg = (p >> 8) & 0xFF, pb = p & 0xFF;
-            row[i] = (uint32_t)(((pr * (255 - alpha) + r * alpha) / 255) << 16 |
-                                ((pg * (255 - alpha) + g * alpha) / 255) << 8 |
-                                ((pb * (255 - alpha) + b * alpha) / 255));
+            uint32_t pr = (p >> 16) & 0xFF, pg = (p >> 8) & 0xFF, pb = p & 0xFF;
+            row[i] = ((((pr * inv + ra) >> 8) & 0xFF) << 16) |
+                     ((((pg * inv + ga) >> 8) & 0xFF) << 8) |
+                      (((pb * inv + ba) >> 8) & 0xFF);
         }
     }
 }

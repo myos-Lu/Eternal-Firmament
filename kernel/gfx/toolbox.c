@@ -6,6 +6,9 @@
 #include "efs.h"
 #include "ata.h"
 #include "net.h"
+#include "keycode.h"
+#include "registry.h"
+#include "toolbox.h"
 
 extern size_t pmm_total_memory(void);
 extern size_t pmm_used_memory(void);
@@ -37,6 +40,7 @@ extern uint64_t sched_active_ticks(void);
 
 static int page = PG_PERF;
 static int task_sel = -1;
+static void set_page(int p);
 
 static struct kproc procs[MAXP];
 static int nproc;
@@ -679,7 +683,7 @@ static void tb_click(int x, int y, int w, int h, void *arg, int mx, int my) {
 
     if (x < RAIL) {
         int t = (y - 6) / 22;
-        if (t >= 0 && t < PG_MAX) { page = t; wm_invalidate(); }
+        if (t >= 0 && t < PG_MAX) set_page(t);
         return;
     }
 
@@ -752,8 +756,62 @@ static void tb_click(int x, int y, int w, int h, void *arg, int mx, int my) {
     }
 }
 
+static void set_page(int p) {
+    if (p < 0 || p >= PG_MAX) return;
+    page = p;
+    reg_set_int("HKLM\\Software\\Toolbox", "Page", p);
+    wm_invalidate();
+}
+
+static void calc_key(char k) {
+    if (k >= '0' && k <= '9') {
+        calc_digit(k - '0');
+    } else if (k == 'c' || k == 'C') {
+        calc_val = 0; calc_acc = 0; calc_op = 0; calc_fresh = 1; calc_err = 0;
+    } else if (k == '=') {
+        calc_apply();
+        calc_op = 0;
+        calc_fresh = 1;
+    } else if (k == '+' || k == '-' || k == '*' || k == '/') {
+        calc_apply();
+        calc_acc = calc_val;
+        calc_op = k;
+        calc_fresh = 1;
+    }
+    wm_invalidate();
+}
+
+static int tb_key(int code, void *arg) {
+    (void)arg;
+    if (code == KEY_LEFT || code == KEY_PGUP) { set_page(page == 0 ? PG_MAX - 1 : page - 1); return 1; }
+    if (code == KEY_RIGHT || code == KEY_PGDN) { set_page((page + 1) % PG_MAX); return 1; }
+    if (code >= '1' && code <= '7') {
+        if (page == PG_CALC) { calc_key((char)code); return 1; }
+        set_page(code - '1');
+        return 1;
+    }
+    if (page == PG_CALC && ((code >= '0' && code <= '9') || code == '+' || code == '-' ||
+                            code == '*' || code == '/' || code == '=' ||
+                            code == 'c' || code == 'C')) {
+        calc_key((char)code);
+        return 1;
+    }
+    if (page == PG_TASK) {
+        if (code == KEY_UP) { if (nproc > 0) { if (task_sel > 0) task_sel--; else task_sel = 0; } return 1; }
+        if (code == KEY_DOWN) { if (nproc > 0) { if (task_sel < nproc - 1) task_sel++; else task_sel = nproc - 1; } return 1; }
+        if (code == KEY_ENTER) {
+            if (task_sel >= 0 && task_sel < nproc && !proc_locked(task_sel)) sched_kill(procs[task_sel].id);
+            task_sel = -1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int toolbox_create(int x, int y, int w, int h) {
     cpu_brand();
     pt_last = sched_ticks();
-    return wm_create_cb2("TOOLBOX", x, y, w, h, WM_KIND_BLANK, draw, 0, tb_click);
+    page = reg_get_int("HKLM\\Software\\Toolbox", "Page", 0);
+    if (page < 0 || page >= PG_MAX) page = 0;
+    return wm_create_cb3("TOOLBOX", x, y, w, h, WM_KIND_BLANK, draw, 0, tb_click, tb_key, 0, 0);
 }
