@@ -260,7 +260,7 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
         reg_init();
         launcher_init();
         int wid_reg = regedit_create(fb_width() - 470, 104, 460, 340);
-        int wid_game = pong_create(60, 180, 380, 260);
+        int wid_game = pong_create(300, 190, 400, 270);
         wm_show(wid_reg, 0);
         wm_show(wid_game, 0);
         launcher_bind(0, 0);
