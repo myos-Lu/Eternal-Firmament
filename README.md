@@ -45,6 +45,7 @@ kernel/td/       调度器（光柱优先级 + 配额账本）、syscall
 drivers/         键盘（扫描码 + 环形缓冲 + 等待者唤醒）
 users/public/    用户态 shell（ring3）、最小探针程序与构建脚本
 *.md             设计文档与实测报告（SECURITY.md 为安全策略）
+public-key.asc   安全报告用的 PGP 公钥
 ```
 
 ## 内核要点
@@ -80,7 +81,7 @@ users/public/    用户态 shell（ring3）、最小探针程序与构建脚本
 - `FIXES.md` — 早期三个 bug（抢占丢现场、光柱衰减到 0、固件遗留向量）的取证与修法
 - `SCHED.md` / `SCHED-DESIGN-NOTES.md` / `SCHED-VERIFY.md` — 调度器条款、配额账本设计、完整检验报告
 - `USER-MODE-DESIGN.md` / `USER-MODE-IMPL.md` — ring3 的六条硬前提、内存布局、落地与实测
-- `SECURITY.md` — 安全报告流程、PGP 公钥与指纹、加密邮件上报方式
+- `SECURITY.md` — 安全报告流程、PGP 指纹、加密邮件上报方式（公钥在根目录 `public-key.asc`）
 
 ## 许可
 
