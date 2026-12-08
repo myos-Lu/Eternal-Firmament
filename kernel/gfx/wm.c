@@ -242,15 +242,17 @@ void wm_term_fast(void) {
     struct wm_window *w = term_win();
     if (!w) { row_any = 0; return; }
     in_render = 1;
+    fb_clip_clear();
     int rows = tw_rows(w);
     int cols = tw_cols(w);
+    int pend = 0;
     for (int r = 0; r < rows; r++) {
         if (!row_dirty[r]) continue;
+        if (covered(w, w->x + 3, w->y + 29 + r * 16, cols * 8, 16)) { pend = 1; continue; }
         row_dirty[r] = 0;
-        if (covered(w, w->x + 3, w->y + 29 + r * 16, cols * 8, 16)) continue;
         draw_term_row(w, r);
     }
-    row_any = 0;
+    row_any = pend;
     in_render = 0;
 }
 
