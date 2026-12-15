@@ -12,3 +12,5 @@ dist/
 *.pre-user
 run-live/
 .fuse*
+isoroot/
+*.iso

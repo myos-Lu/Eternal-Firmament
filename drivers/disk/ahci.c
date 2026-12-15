@@ -11,6 +11,7 @@ extern void serial_print_hex(uint64_t val);
 
 static volatile uint8_t *abar;
 static int port_count;
+static int port_map[32];
 
 static inline uint32_t io_inl(uint16_t port) {
     uint32_t v;
@@ -84,7 +85,6 @@ int ahci_init(void) {
 
     for (int p = 0; p < 32; p++) {
         if (!(pi & (1u << p))) continue;
-        port_count++;
         uint32_t base = 0x100 + 0x80 * (uint32_t)p;
         uint32_t ssts = reg_rd(base + 0x28);
         uint32_t sig = reg_rd(base + 0x24);
@@ -95,6 +95,9 @@ int ahci_init(void) {
         serial_write(" sig ");
         serial_print_hex(sig);
         serial_write("\r\n");
+        if ((ssts & 0xF) != 3) continue;
+        if (sig != 0x101) continue;
+        port_map[port_count++] = p;
     }
 
     serial_write("AHCI: ports ");
@@ -186,14 +189,23 @@ static int ahci_rw(int p, uint32_t lba, uint32_t count, uint8_t *out, int write)
     prdt[3] = (count * 512 - 1) | 0x80000000u;
 
     uint32_t *cmd = (uint32_t *)ahci_clb;
-    cmd[0] = (16u << 0) | (1u << 16);
-    cmd[1] = 0;
-    cmd[2] = (uint32_t)(uintptr_t)ahci_ctab;
-    cmd[3] = 0;
+    int issued = 0;
+    for (int try_ = 0; try_ < 3 && !issued; try_++) {
+        if (try_ > 0) {
+            reg_wr(base + 0x38, 0);
+            for (int i = 0; i < 500 && (reg_rd(base + 0x38) & 1u); i++) delay(10);
+        }
+        cmd[0] = 5u | (1u << 16) | (write ? (1u << 6) : 0u);
+        cmd[1] = 1u;
+        cmd[2] = (uint32_t)(uintptr_t)ahci_ctab;
+        cmd[3] = 0;
 
-    reg_wr(base + 0x38, 1);
-    for (int i = 0; i < 20000 && (reg_rd(base + 0x38) & 1u); i++) delay(10);
-    if (reg_rd(base + 0x38) & 1u) { ahci_last_err = 2; return -2; }
+        reg_wr(base + 0x10, 0xFFFFFFFFu);
+        reg_wr(base + 0x38, 1);
+        for (int i = 0; i < 20000 && (reg_rd(base + 0x38) & 1u); i++) delay(10);
+        if (!(reg_rd(base + 0x38) & 1u)) issued = 1;
+    }
+    if (!issued) { ahci_last_err = 2; return -2; }
 
     uint32_t tfd = reg_rd(base + 0x20);
     if ((tfd & 0x01u) || (tfd & 0x08u)) { ahci_last_err = 3; return -3; }
@@ -208,17 +220,17 @@ int ahci_read_sector(int p, uint32_t lba, uint8_t *out) {
 
 int ahci_rw_block(int port, uint32_t block, void *buf, int write) {
     if (port_count <= 0 || port >= port_count) return -1;
-    return ahci_rw(port, block * 8, 8, (uint8_t *)buf, write);
+    return ahci_rw(port_map[port], block * 8, 8, (uint8_t *)buf, write);
 }
 
 int ahci_read_block(uint32_t block, void *buf) {
     if (port_count <= 0) return -1;
-    return ahci_rw(0, block * 8, 8, (uint8_t *)buf, 0);
+    return ahci_rw(port_map[0], block * 8, 8, (uint8_t *)buf, 0);
 }
 
 int ahci_write_block(uint32_t block, const void *buf) {
     if (port_count <= 0) return -1;
-    return ahci_rw(0, block * 8, 8, (uint8_t *)buf, 1);
+    return ahci_rw(port_map[0], block * 8, 8, (uint8_t *)buf, 1);
 }
 
 int ahci_ports(void) { return port_count; }

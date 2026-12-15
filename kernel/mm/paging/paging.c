@@ -170,7 +170,7 @@ void mmu_init_page_tables(void) {
     pdp_table[0].raw   = pd_phys  | KERNEL_PML_ACCESS;
     kernel_pml4[510].raw = pdp_phys | KERNEL_PML_ACCESS;
 
-    serial_write("Setting up 4KB identity map, 0x0 - 0x4000000\r\n");
+    serial_write("Setting up identity map, 0x0 - 0x4000000 4K, 0x4000000 - 0x40000000 2M\r\n");
     for (int i = 0; i < 32; i++) {
         uint64_t pt_phys = (uint64_t)(uintptr_t)pt_tables[i];
         pd_table[i].raw = pt_phys | KERNEL_PML_ACCESS;
@@ -178,6 +178,10 @@ void mmu_init_page_tables(void) {
             uint64_t phys = ((uint64_t)i << 21) | ((uint64_t)j << 12);
             pt_tables[i][j].raw = phys | KERNEL_PML_ACCESS;
         }
+    }
+    for (int i = 32; i < 512; i++) {
+        uint64_t phys = ((uint64_t)i) << 21;
+        pd_table[i].raw = phys | KERNEL_PML_ACCESS | 0x80;
     }
 
     serial_write("Loading CR3, switching stack\r\n");

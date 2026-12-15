@@ -1,0 +1,40 @@
+Eternal Firmament OS — 可引导镜像
+==================================
+
+这个 ISO 是整机镜像：从它启动就直接进入系统桌面，不需要额外硬盘。
+
+启动要求
+--------
+- x86_64 机器，UEFI 固件（支持 GOP 显卡输出，1024x768 及以上）
+- 建议内存 512MB 以上
+- 支持两种引导方式：光盘/虚拟光驱，或 dd 到 U 盘（镜像带 GPT/ESP，可 UEFI 直启）
+
+写入 U 盘
+---------
+  Linux/macOS:  sudo dd if=EternalFirmament.iso of=/dev/sdX bs=4M status=progress
+  Windows:      Rufus 选 DD 模式写入
+
+运行方式
+--------
+ISO 启动后光盘是只读的，系统自动进入 live 模式：内核在内存里建一块 64MB 的
+RAM 盘，格式化成 EF-FS 并挂载为根文件系统。所有读写（新建文件、注册表改动、
+工具箱页码等）都落在内存里，重启即恢复初始状态。
+
+如果机器上接了可读写的 ATA/SATA 磁盘，系统会优先挂载磁盘上的 EF-FS 分区，
+此时改动是持久的；磁盘上没有 EF-FS 卷时才会退回内存盘。
+
+串口日志
+--------
+默认 115200 8N1，接串口可以在无显示器的情况下看到完整启动日志。
+
+仓库
+----
+  https://github.com/myos-Lu/Eternal-Firmament
+  License: AGPL-3.0（见 LICENSE）
+  安全策略与 PGP 公钥：SECURITY.md、public-key.asc
+
+从源码重新构建
+--------------
+  make kernel.elf      # 内核
+  make bootloader.efi  # UEFI 引导器（需要 x86_64-w64-mingw32-gcc）
+  make iso             # 打包成 ISO（需要 mkfs.fat、mtools、xorriso）

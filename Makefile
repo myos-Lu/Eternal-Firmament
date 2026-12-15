@@ -28,7 +28,7 @@ IMAGE      = disk.img
 
 KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o ata.o efs.o vfs.o net.o ast.o ahci.o fb.o mouse.o wm.o rtc.o user_image.o toolbox.o launcher.o pong.o regedit.o registry.o user_blob.o
 
-.PHONY: all clean run
+.PHONY: all clean run iso
 
 all: $(IMAGE)
 
@@ -155,5 +155,28 @@ run: $(IMAGE) $(FSIMAGE)
 	 -drive file=$(FSIMAGE),format=raw,if=ide \
 	 -display none -serial stdio -net none
 
+ESP  = esp.img
+ISONAME = EternalFirmament.iso
+
+$(ESP): $(BOOTLOADER) $(KERNEL)
+	rm -f $(ESP)
+	dd if=/dev/zero of=$(ESP) bs=1M count=16 status=none
+	mkfs.fat -F 16 -n EFOS_ESP $(ESP) >/dev/null
+	mmd -i $(ESP) ::EFI
+	mmd -i $(ESP) ::EFI/BOOT
+	mcopy -i $(ESP) $(BOOTLOADER) ::EFI/BOOT/BOOTX64.EFI
+	mcopy -i $(ESP) $(KERNEL) ::kernel.elf
+
+iso: $(ESP)
+	rm -rf isoroot
+	mkdir -p isoroot
+	cp $(ESP) isoroot/esp.img
+	cp README.md SECURITY.md LICENSE public-key.asc BOOT.txt isoroot/
+	xorriso -as mkisofs -R -J -V EFOS \
+	 -eltorito-platform efi -eltorito-boot esp.img -no-emul-boot \
+	 -append_partition 2 0xef esp.img -appended_part_as_gpt -partition_offset 16 \
+	 -o $(ISONAME) isoroot/
+
 clean:
-	rm -f *.o user_code.elf user_code.bin $(BOOTLOADER) $(KERNEL) $(IMAGE)
+	rm -f *.o user_code.elf user_code.bin $(BOOTLOADER) $(KERNEL) $(IMAGE) $(ESP)
+	rm -rf isoroot $(ISONAME)

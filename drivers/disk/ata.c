@@ -42,6 +42,9 @@ static uint64_t pio_reads, pio_writes, pio_rbytes, pio_wbytes;
 static int      g_ahci = -1;
 static int      g_ahci_n;
 
+static uint8_t *g_ram;
+static uint32_t g_ram_blocks;
+
 static uint16_t inw(uint16_t port) {
     uint16_t v;
     __asm__ volatile ("inw %1, %0" : "=a"(v) : "Nd"(port));
@@ -150,9 +153,28 @@ int ata_init(void) {
     return 0;
 }
 
-int ata_count(void) { return g_count > 0 ? g_count : g_ahci_n; }
+int ata_ram_enable(uint32_t blocks) {
+    uint64_t bytes = (uint64_t)blocks * ATA_BLOCK_SIZE;
+    uint64_t pages = (bytes + 4095) / 4096;
+    uintptr_t phys = pmm_alloc_pages((size_t)pages);
+    if (!phys) return -1;
+    uint64_t *w = (uint64_t *)phys;
+    for (uint64_t i = 0; i < bytes / 8; i++) w[i] = 0;
+    g_ram = (uint8_t *)phys;
+    g_ram_blocks = blocks;
+    g_count = 1;
+    g_ahci = -1;
+    g_ahci_n = 1;
+    g_ready = 0;
+    return 0;
+}
+
+int ata_is_ram(void) { return g_ram != 0; }
+
+int ata_count(void) { return g_ram ? 1 : (g_count > 0 ? g_count : g_ahci_n); }
 
 void ata_select(int idx) {
+    if (g_ram) return;
     if (g_count == 0) {
         if (idx >= 0 && idx < g_ahci_n) g_ahci = idx;
         return;
@@ -165,6 +187,13 @@ void ata_select(int idx) {
 }
 
 int ata_read_block(uint32_t block, void *buf) {
+    if (g_ram) {
+        if (block >= g_ram_blocks) return -1;
+        uint64_t *d = (uint64_t *)buf;
+        const uint64_t *s = (const uint64_t *)(g_ram + (uint64_t)block * ATA_BLOCK_SIZE);
+        for (uint32_t i = 0; i < ATA_BLOCK_SIZE / 8; i++) d[i] = s[i];
+        return 0;
+    }
     if (g_ahci >= 0) return ahci_rw_block(g_ahci, block, buf, 0);
     if (!g_ready) return -1;
     uint16_t base = g_base;
@@ -197,6 +226,13 @@ void blk_stats(uint64_t *reads, uint64_t *writes, uint64_t *rbytes, uint64_t *wb
 }
 
 int ata_write_block(uint32_t block, const void *buf) {
+    if (g_ram) {
+        if (block >= g_ram_blocks) return -1;
+        const uint64_t *s = (const uint64_t *)buf;
+        uint64_t *d = (uint64_t *)(g_ram + (uint64_t)block * ATA_BLOCK_SIZE);
+        for (uint32_t i = 0; i < ATA_BLOCK_SIZE / 8; i++) d[i] = s[i];
+        return 0;
+    }
     if (g_ahci >= 0) return ahci_rw_block(g_ahci, block, (void *)buf, 1);
     if (!g_ready) return -1;
     uint16_t base = g_base;
@@ -246,6 +282,7 @@ int ata_write_block(uint32_t block, const void *buf) {
 }
 
 int ata_flush(void) {
+    if (g_ram) return 0;
     uint16_t base = g_base;
     uint16_t ctrl = g_ctrl;
 

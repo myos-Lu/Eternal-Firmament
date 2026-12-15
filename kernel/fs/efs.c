@@ -739,6 +739,11 @@ int efs_init(void) {
     unsigned long f = irq_save();
 
     if (ata_init() != 0) {
+        if (ata_ram_enable(64 * 1024 * 1024 / ATA_BLOCK_SIZE) == 0) {
+            serial_write("EF-FS: live mode, RAM disk mounted\r\n");
+            irq_restore(f);
+            return efs_format();
+        }
         serial_write("EF-FS: no ATA disk found\r\n");
         irq_restore(f);
         return E_IO;
@@ -768,6 +773,13 @@ int efs_init(void) {
             serial_write("EF-FS: no valid superblock, formatting disk ");
             serial_print_hex((uint64_t)fallback);
             serial_write("\r\n");
+            irq_restore(f);
+            if (efs_format() == 0) return 0;
+            f = irq_save();
+            serial_write("EF-FS: disk not writable, live mode fallback\r\n");
+        }
+        if (ata_ram_enable(64 * 1024 * 1024 / ATA_BLOCK_SIZE) == 0) {
+            serial_write("EF-FS: live mode, RAM disk mounted\r\n");
             irq_restore(f);
             return efs_format();
         }
