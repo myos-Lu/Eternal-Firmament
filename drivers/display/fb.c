@@ -1,6 +1,7 @@
 #include "fb.h"
 #include "boot_info.h"
 #include "font8x16.h"
+#include "font_cjk.h"
 #include "paging.h"
 
 extern void serial_write(const char *s);
@@ -208,11 +209,63 @@ void fb_rect_alpha(int x, int y, int w, int h, uint32_t rgb, uint8_t alpha) {
     }
 }
 
+static const unsigned short *cjk_lookup(unsigned int cp) {
+    int lo = 0, hi = FONT_CJK_COUNT - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (font_cjk[mid].cp == cp) return font_cjk[mid].rows;
+        if (font_cjk[mid].cp < cp) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return 0;
+}
+
+static int utf8_next(const char *s, unsigned int *cp) {
+    const unsigned char *p = (const unsigned char *)s;
+    if (p[0] < 0x80) { *cp = p[0]; return 1; }
+    if ((p[0] & 0xE0) == 0xC0) { *cp = ((unsigned int)(p[0] & 0x1F) << 6) | (p[1] & 0x3F); return 2; }
+    if ((p[0] & 0xF0) == 0xE0) {
+        *cp = ((unsigned int)(p[0] & 0x0F) << 12) | ((unsigned int)(p[1] & 0x3F) << 6) | (p[2] & 0x3F);
+        return 3;
+    }
+    *cp = p[0];
+    return 1;
+}
+
+int fb_text_width(const char *s) {
+    int w = 0;
+    if (!s) return 0;
+    unsigned int cp;
+    while (*s) {
+        s += utf8_next(s, &cp);
+        w += cp < 0x80 ? 8 : 16;
+    }
+    return w;
+}
+
 void fb_text(int x, int y, const char *s, uint32_t rgb, int scale) {
     if (!g_ready || !s) return;
     int cx = x;
+    unsigned int cp;
     while (*s) {
-        unsigned char ch = (unsigned char)*s++;
+        s += utf8_next(s, &cp);
+        if (cp >= 0x80) {
+            const unsigned short *rows = cjk_lookup(cp);
+            if (rows) {
+                for (int gy = 0; gy < 16; gy++) {
+                    unsigned short bits = rows[gy];
+                    for (int gx = 0; gx < 16; gx++) {
+                        if (!(bits & (0x8000 >> gx))) continue;
+                        for (int sy = 0; sy < scale; sy++)
+                            for (int sx = 0; sx < scale; sx++)
+                                fb_pixel(cx + gx * scale + sx, y + gy * scale + sy, rgb);
+                    }
+                }
+            }
+            cx += 16 * scale;
+            continue;
+        }
+        unsigned char ch = (unsigned char)cp;
         if (ch < 0x20 || ch > 0x7E) { cx += 8 * scale; continue; }
         const unsigned char *glyph = font8x16[ch - 0x20];
         for (int gy = 0; gy < 16; gy++) {

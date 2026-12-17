@@ -2,6 +2,7 @@
 #include "fb.h"
 #include "wm.h"
 #include "registry.h"
+#include "i18n.h"
 
 extern void serial_write(const char *s);
 extern void serial_print_hex(uint64_t v);
@@ -18,7 +19,7 @@ static int slen_(const char *s) { int n = 0; while (s[n]) n++; return n; }
 
 void launcher_init(void) {
     count = 0;
-    const char *items = reg_get_str("HKLM\\Software\\Launcher", "Items", "TERM|SYSTEM|TOOLBOX|REG|GAME");
+    const char *items = reg_get_str("HKLM\\Software\\Launcher", "Items", i18n_dock_default());
     int n = reg_get_int("HKLM\\Software\\Launcher", "Count", 5);
     if (n > LAUNCH_MAX) n = LAUNCH_MAX;
     if (n <= 0) n = 1;
@@ -80,8 +81,8 @@ void launcher_draw(int sw, int sh) {
         int on = ids[i] >= 0 && wm_visible(ids[i]);
         fb_rect(x, y0 + 4, ITEM_W, BAR_H - 8, on ? 0x1F4964 : 0x152436);
         if (on) fb_rect(x, y0 + 4, 2, BAR_H - 8, 0x63D0FF);
-        int tl = slen_(names[i]);
-        fb_text(x + (ITEM_W - tl * 8) / 2 + 1, y0 + 10, names[i], on ? 0xF2FBFF : 0x8FAFC6, 1);
+        int tl = fb_text_width(names[i]);
+        fb_text(x + (ITEM_W - tl) / 2 + 1, y0 + 10, names[i], on ? 0xF2FBFF : 0x8FAFC6, 1);
     }
 
     {

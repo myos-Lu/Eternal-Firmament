@@ -26,7 +26,7 @@ BOOTLOADER = bootloader.efi
 KERNEL     = kernel.elf
 IMAGE      = disk.img
 
-KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o ata.o efs.o vfs.o net.o ast.o ahci.o fb.o mouse.o wm.o rtc.o user_image.o toolbox.o launcher.o pong.o regedit.o registry.o user_blob.o
+KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o ata.o efs.o vfs.o net.o ast.o ahci.o fb.o mouse.o wm.o rtc.o user_image.o toolbox.o launcher.o pong.o regedit.o registry.o i18n.o user_blob.o
 
 .PHONY: all clean run iso
 
@@ -44,7 +44,7 @@ irq.o: $(ARCH_DIR)/irq.S
 kernel.o: $(KI_DIR)/main.c
 	$(CC) $(CFLAGS_W) -c $< -o $@
 
-fb.o: $(DRIVERS_DIR)/display/fb.c $(DRIVERS_DIR)/display/fb.h
+fb.o: $(DRIVERS_DIR)/display/fb.c $(DRIVERS_DIR)/display/fb.h $(KERNEL_INC)/font_cjk.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 mouse.o: $(DRIVERS_DIR)/input/mouse.c $(DRIVERS_DIR)/input/mouse.h
@@ -64,6 +64,9 @@ pong.o: $(GFX_DIR)/pong.c $(GFX_DIR)/pong.h
 
 regedit.o: $(GFX_DIR)/regedit.c $(GFX_DIR)/regedit.h
 	$(CC) $(CFLAGS) -c $< -o $@
+
+i18n.o: $(SYS_DIR)/i18n.c $(SYS_DIR)/i18n.h
+	$(CC) $(CFLAGS) -c -o $@ $<
 
 registry.o: $(SYS_DIR)/registry.c $(SYS_DIR)/registry.h
 	$(CC) $(CFLAGS) -c $< -o $@

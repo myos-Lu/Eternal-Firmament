@@ -27,6 +27,7 @@ void fb_clip_get(int *x, int *y, int *w, int *h);
 void fb_rect(int x, int y, int w, int h, uint32_t rgb);
 void fb_rect_alpha(int x, int y, int w, int h, uint32_t rgb, uint8_t alpha);
 void fb_text(int x, int y, const char *s, uint32_t rgb, int scale);
+int fb_text_width(const char *s);
 void fb_text_surf(struct fb_surface *surf, int x, int y, const char *text, uint32_t rgb, int scale);
 void fb_rect_surf(struct fb_surface *s, int x, int y, int w, int h, uint32_t rgb);
 void fb_clear_surf(struct fb_surface *s, uint32_t rgb);

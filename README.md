@@ -48,6 +48,13 @@ users/public/    用户态 shell（ring3）、最小探针程序与构建脚本
 public-key.asc   安全报告用的 PGP 公钥
 ```
 
+## 界面语言
+
+首次启动会弹出语言选择界面（默认中文，15 秒超时自动沿用当前选中项），
+选择存入注册表 `HKLM\System\Lang`。中文走 16×16 点阵字形表（`tools/mkfont_cjk.py`
+从 unifont 生成，只打包用到的字），`fb_text` 直接吃 UTF-8；ASCII 仍是原来的 8×16 字模。
+桌面标题、SYSTEM 面板、TOOLBOX 七页标题、Dock 五项全部中英双语。
+
 ## 内核要点
 
 - **启动**：UEFI 拿内存图 → 位图分配器 → 建自己的 GDT/IDT → 4KB 恒等映射 0–4GB → 装 CR3 → 跳内核。

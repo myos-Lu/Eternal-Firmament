@@ -9,6 +9,7 @@
 #include "keycode.h"
 #include "registry.h"
 #include "toolbox.h"
+#include "i18n.h"
 
 extern size_t pmm_total_memory(void);
 extern size_t pmm_used_memory(void);
@@ -223,7 +224,7 @@ static void draw_perf(int x, int y, int w, int h, int lx) {
         act_last = act;
     }
 
-    fb_text(x, y, "PERFORMANCE", C_HEAD, 1);
+    fb_text(x, y, tr(I_P_PERF), C_HEAD, 1);
 
     size_t mt = pmm_total_memory();
     size_t mu = pmm_used_memory();
@@ -300,7 +301,7 @@ static int proc_locked(int i) {
 static void draw_task(int x, int y, int w, int h, int lx) {
     char b[64];
     char *p;
-    fb_text(x, y, "TASKS", C_HEAD, 1);
+    fb_text(x, y, tr(I_P_TASK), C_HEAD, 1);
     p = b; p = appu(p, (uint64_t)nproc); p = app(p, " proc");
     txt_r(x + w, y, b, C_DIM);
 
@@ -346,7 +347,7 @@ static void draw_disk(int x, int y, int w, int h, int lx) {
     struct efs_volume_stat vs;
     efs_stats(&vs);
 
-    fb_text(x, y, "STORAGE", C_HEAD, 1);
+    fb_text(x, y, tr(I_P_DISK), C_HEAD, 1);
     fb_text(x, y + 20, vs.mounted ? "EF-FS v1 mounted" : "no volume", vs.mounted ? C_GREEN : C_RED, 1);
 
     int pct = vs.total_blocks ? pct_of((uint64_t)(vs.total_blocks - vs.free_blocks), (uint64_t)vs.total_blocks) : 0;
@@ -403,7 +404,7 @@ static void draw_net(int x, int y, int w, int h, int lx) {
     struct net_stat ns;
     net_stats(&ns);
 
-    fb_text(x, y, "NETWORK", C_HEAD, 1);
+    fb_text(x, y, tr(I_P_NET), C_HEAD, 1);
 
     int yy = y + 20;
     uint8_t mac[6];
@@ -474,7 +475,7 @@ static void draw_net(int x, int y, int w, int h, int lx) {
 static void draw_sys(int x, int y, int w, int h, int lx) {
     char b[64];
     char *p;
-    fb_text(x, y, "SYSTEM", C_HEAD, 1);
+    fb_text(x, y, tr(I_P_SYS), C_HEAD, 1);
 
     int yy = y + 22;
     char line[26];
@@ -585,7 +586,7 @@ static void draw_time(int x, int y, int w, int h, int lx) {
 
 static void draw_calc(int x, int y, int w, int h, int lx) {
     char b[24];
-    fb_text(x, y, "CALCULATOR", C_HEAD, 1);
+    fb_text(x, y, tr(I_P_CALC), C_HEAD, 1);
 
     fb_rect(x, y + 20, w, 30, 0x091018);
     fb_rect(x, y + 20, w, 1, 0x24405A);
@@ -639,7 +640,7 @@ static void draw(int x, int y, int w, int h, void *arg) {
     fb_rect(x, y, w, h, C_PANEL);
     fb_rect(x, y, RAIL, h, C_RAIL);
 
-    static const char *names[PG_MAX] = { "PERF", "TASK", "DISK", "NET", "SYS", "TIME", "CALC" };
+    const char *names[PG_MAX] = { tr(I_P_PERF), tr(I_P_TASK), tr(I_P_DISK), tr(I_P_NET), tr(I_P_SYS), tr(I_P_TIME), tr(I_P_CALC) };
     for (int i = 0; i < PG_MAX; i++) {
         int ty = y + 6 + i * 22;
         int act = (i == page);
@@ -813,5 +814,5 @@ int toolbox_create(int x, int y, int w, int h) {
     pt_last = sched_ticks();
     page = reg_get_int("HKLM\\Software\\Toolbox", "Page", 0);
     if (page < 0 || page >= PG_MAX) page = 0;
-    return wm_create_cb3("TOOLBOX", x, y, w, h, WM_KIND_BLANK, draw, 0, tb_click, tb_key, 0, 0);
+    return wm_create_cb3(tr(I_TOOLBOX), x, y, w, h, WM_KIND_BLANK, draw, 0, tb_click, tb_key, 0, 0);
 }

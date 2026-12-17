@@ -12,7 +12,13 @@ Eternal Firmament OS — 可引导镜像
 写入 U 盘
 ---------
   Linux/macOS:  sudo dd if=EternalFirmament.iso of=/dev/sdX bs=4M status=progress
-  Windows:      Rufus 选 DD 模式写入
+  Windows:      演示包里的 ② 制作U盘启动盘（真机）.bat，或 Rufus 选 DD 模式写入
+
+首次启动的语言选择
+------------------
+镜像第一次启动时会先出现语言选择界面：默认中文（简体），↑ ↓ 切换、回车确认，
+也可以直接用鼠标点；15 秒不动就用当前选中项继续。选择写进注册表 HKLM\System\Lang，
+磁盘安装时只问一次；从只读光盘启动时每次都是全新内存盘，所以每次都会问一次。
 
 运行方式
 --------

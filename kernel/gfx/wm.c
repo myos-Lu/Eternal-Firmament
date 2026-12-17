@@ -2,6 +2,7 @@
 #include "keycode.h"
 #include "launcher.h"
 #include "rtc.h"
+#include "i18n.h"
 #include "mouse.h"
 #include "../../drivers/net/net.h"
 
@@ -144,7 +145,7 @@ static void draw_desktop(void) {
     int w = fb_width();
     fb_rect(0, 0, w, h, 0x0A1522);
     fb_rect(0, 0, w, 32, 0x14293C);
-    fb_text(12, 9, "Eternal Firmament OS", 0xDCEFFF, 1);
+    fb_text(12, 9, tr(I_DESK), 0xDCEFFF, 1);
     fb_rect(w - 330, 0, 330, 32, 0x102333);
     struct rtc_time rt;
     rtc_read(&rt);
@@ -157,9 +158,20 @@ static void draw_desktop(void) {
     ck[8] = 0;
     fb_text(w - 322, 9, ck, 0xBFD9F2, 1);
     if (net_up()) {
-        fb_text(w - 230, 9, "net 10.0.2.15 up", 0x7CF2B0, 1);
+        const char *t = tr(I_NET_UP);
+        char nb[32];
+        int k = 0;
+        const char *p = tr(I_NET);
+        while (*p && k < 8) nb[k++] = *p++;
+        nb[k++] = ' ';
+        while (*t && k < 20) nb[k++] = *t++;
+        nb[k++] = ' ';
+        const char *ip = "10.0.2.15";
+        while (*ip && k < 30) nb[k++] = *ip++;
+        nb[k] = 0;
+        fb_text(w - 230, 9, nb, 0x7CF2B0, 1);
     } else {
-        fb_text(w - 230, 9, "net offline", 0x8FA6B8, 1);
+        fb_text(w - 230, 9, tr(I_NET_OFF), 0x8FA6B8, 1);
     }
     launcher_draw(w, h);
 }

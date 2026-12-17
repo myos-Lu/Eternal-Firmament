@@ -9,6 +9,7 @@
 #include "fb.h"
 #include "wm.h"
 #include "mouse.h"
+#include "i18n.h"
 
 typedef unsigned short wchar_t;
 
@@ -44,6 +45,14 @@ static void fmt_num2(char *out, unsigned long v) {
     out[k] = 0;
 }
 
+static char *lab(char *b, int key) {
+    const char *s = tr(key);
+    int w = fb_text_width(s);
+    while (*s) *b++ = *s++;
+    while (w < 56) { *b++ = ' '; w += 8; }
+    return b;
+}
+
 static void draw_sysmon(int x, int y, int w, int h, void *arg) {
     (void)arg;
     fb_rect(x, y, w, h, 0x0E1A26);
@@ -52,40 +61,47 @@ static void draw_sysmon(int x, int y, int w, int h, void *arg) {
     char num[24];
     int line = 0;
     const int lh = 20;
+    char *p;
 
+    p = lab(b, I_TICKS);
     fmt_num(num, (unsigned long)sched_ticks());
-    int k = 0;
-    const char *p = "ticks  ";
-    while (*p) b[k++] = *p++;
-    for (int i = 0; num[i]; i++) b[k++] = num[i];
-    b[k] = 0;
+    for (int i = 0; num[i]; i++) *p++ = num[i];
+    *p = 0;
     fb_text(x + 10, y + 32 + line++ * lh, b, 0xB9D6EA, 1);
 
+    p = lab(b, I_MOUSE);
     fmt_num(num, (unsigned long)mouse_x());
-    k = 0; p = "mouse  ";
-    while (*p) b[k++] = *p++;
-    for (int i = 0; num[i]; i++) b[k++] = num[i];
-    b[k++] = ',';
+    for (int i = 0; num[i]; i++) *p++ = num[i];
+    *p++ = ',';
     fmt_num(num, (unsigned long)mouse_y());
-    for (int i = 0; num[i]; i++) b[k++] = num[i];
-    b[k] = 0;
+    for (int i = 0; num[i]; i++) *p++ = num[i];
+    *p = 0;
     fb_text(x + 10, y + 32 + line++ * lh, b, 0xB9D6EA, 1);
 
+    p = lab(b, I_NET);
     if (net_up()) {
-        fb_text(x + 10, y + 32 + line++ * lh, "net    up 10.0.2.15", 0x7CF2B0, 1);
+        const char *t = tr(I_NET_UP);
+        while (*t) *p++ = *t++;
+        *p++ = ' ';
+        const char *ip = "10.0.2.15";
+        while (*ip) *p++ = *ip++;
+        *p = 0;
+        fb_text(x + 10, y + 32 + line++ * lh, b, 0x7CF2B0, 1);
     } else {
-        fb_text(x + 10, y + 32 + line++ * lh, "net    offline", 0x8FA6B8, 1);
+        const char *t = tr(I_NET_OFF);
+        while (*t) *p++ = *t++;
+        *p = 0;
+        fb_text(x + 10, y + 32 + line++ * lh, b, 0x8FA6B8, 1);
     }
 
     int suite = ast_last_suite();
     const char *sn = suite == 1 ? "AES-256-GCM" : suite == 2 ? "CHACHA20" : suite == 3 ? "AES-128-GCM" : "unknown";
-    k = 0; p = "ast    ";
-    while (*p) b[k++] = *p++;
-    while (*sn) b[k++] = *sn++;
-    b[k] = 0;
+    p = lab(b, I_CRYPTO);
+    while (*sn) *p++ = *sn++;
+    *p = 0;
     fb_text(x + 10, y + 32 + line++ * lh, b, 0xF6D58A, 1);
 
-    fb_text(x + 10, y + 32 + line * lh, "drag the title bar", 0x7F9AB2, 1);
+    fb_text(x + 10, y + 32 + line * lh, tr(I_DRAG), 0x7F9AB2, 1);
 }
 
 static void serial_putc(char c) {
@@ -196,24 +212,6 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
     if (fb_init(info) == 0) {
         term_init();
         wm_init();
-        int fw = fb_width(), fh = fb_height();
-        int tw = fw - 300, th = fh - 80;
-        if (tw > 640) tw = 640;
-        if (tw < 400) tw = fw - 8;
-        if (th < 300) th = fh - 36;
-        term_set_size((tw - 6) / 8, (th - 30) / 16, 0xCFE8FF, 0x0B1220);
-        wm_create_cb("shell", 8, 36, tw, th, WM_KIND_TERM, 0, 0);
-        wm_create_cb("SYSTEM", fw - 288, 60, 280, 168, WM_KIND_BLANK, draw_sysmon, 0);
-        {
-            extern int toolbox_create(int x, int y, int w, int h);
-            int th = fh - 236 - 44;
-            if (th < 240) th = fh - 236 - 30;
-            if (th < 180) th = 180;
-            toolbox_create(fw - 288, 236, 280, th);
-        }
-        { extern void wm_force_render(void); wm_force_render(); }
-        serial_write("FB: graphics ready\r\n");
-
     } else {
         serial_write("FB: no framebuffer\r\n");
     }
@@ -249,15 +247,43 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
 
     ast_init();
 
+    if (reg_init() >= 0) {
+        if (i18n_load() < 0 && fb_ready()) {
+            serial_write("I18N: no language stored, asking\r\n");
+            i18n_first_boot();
+        }
+        serial_write("I18N: ui language ");
+        serial_print_hex((uint64_t)i18n_lang());
+        serial_write("\r\n");
+    }
+
+    if (fb_ready()) {
+        int fw = fb_width(), fh = fb_height();
+        int tw = fw - 300, th = fh - 80;
+        if (tw > 640) tw = 640;
+        if (tw < 400) tw = fw - 8;
+        if (th < 300) th = fh - 36;
+        term_set_size((tw - 6) / 8, (th - 30) / 16, 0xCFE8FF, 0x0B1220);
+        wm_create_cb(tr(I_SHELL), 8, 36, tw, th, WM_KIND_TERM, 0, 0);
+        wm_create_cb(tr(I_SYSTEM), fw - 288, 60, 280, 168, WM_KIND_BLANK, draw_sysmon, 0);
+        {
+            extern int toolbox_create(int x, int y, int w, int h);
+            int th2 = fh - 236 - 44;
+            if (th2 < 240) th2 = fh - 236 - 30;
+            if (th2 < 180) th2 = 180;
+            toolbox_create(fw - 288, 236, 280, th2);
+        }
+        { extern void wm_force_render(void); wm_force_render(); }
+        serial_write("FB: graphics ready\r\n");
+    }
+
     {
-        extern int reg_init(void);
         extern void launcher_init(void);
         extern void launcher_bind(int slot, int win_id);
         extern int regedit_create(int x, int y, int w, int h);
         extern int pong_create(int x, int y, int w, int h);
         extern void wm_show(int id, int v);
         extern void wm_raise(int id);
-        reg_init();
         launcher_init();
         int wid_reg = regedit_create(fb_width() - 470, 104, 460, 340);
         int wid_game = pong_create(300, 190, 400, 270);
