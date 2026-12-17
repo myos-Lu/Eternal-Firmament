@@ -8,6 +8,7 @@
 extern void serial_write(const char *s);
 extern void serial_print_hex(uint64_t v);
 extern char keyboard_getchar(void);
+static void i18n_print_dec(uint64_t v);
 
 #define REG_PATH "HKLM\\System"
 #define REG_NAME "Lang"
@@ -18,7 +19,7 @@ struct i18n_entry {
 };
 
 static const struct i18n_entry strings[I_COUNT] = {
-    { "永恒苍穹操作系统", "Eternal Firmament OS" },
+    { "Eternal Firmament OS", "Eternal Firmament OS" },
     { "终端", "TERM" },
     { "系统", "SYSTEM" },
     { "工具箱", "TOOLBOX" },
@@ -38,8 +39,8 @@ static const struct i18n_entry strings[I_COUNT] = {
     { "系统", "SYS" },
     { "时间", "TIME" },
     { "计算器", "CALC" },
-    { "永恒苍穹操作系统", "Eternal Firmament OS" },
-    { "首次启动 · 请选择系统语言", "First boot - please choose a language" },
+    { "Eternal Firmament OS", "Eternal Firmament OS" },
+    { "请选择系统语言", "Please choose a language" },
     { "中文(简体)", "Chinese (Simplified)" },
     { "English", "English" },
     { "↑ ↓ 选择   回车 确认   也可以直接点击", "Up/Down to choose - Enter to confirm - or click" },
@@ -267,7 +268,41 @@ chosen:
     i18n_set_lang(sel);
     i18n_save(sel);
     serial_write("I18N: language selected ");
-    serial_print_hex((uint64_t)sel);
+    i18n_print_dec((uint64_t)sel);
     serial_write("\r\n");
     return sel;
+}
+
+static void i18n_print_dec(uint64_t v) {
+    char b[24];
+    int i = 23;
+    b[i] = 0;
+    if (v == 0) b[--i] = '0';
+    while (v) {
+        b[--i] = (char)('0' + (v % 10));
+        v /= 10;
+    }
+    serial_write(&b[i]);
+}
+
+void i18n_welcome(void) {
+    if (lang == LANG_EN) {
+        serial_write("\r\n");
+        serial_write("==============================================\r\n");
+        serial_write(" Welcome to Eternal Firmament OS\r\n");
+        serial_write(" A 64-bit UEFI operating system written from scratch.\r\n");
+        serial_write(" Type help, or \\h, to see everything it can do.\r\n");
+        serial_write(" Dock: TERM SYSTEM TOOLBOX REG GAME\r\n");
+        serial_write("==============================================\r\n");
+        serial_write("\r\n");
+    } else {
+        serial_write("\r\n");
+        serial_write("==============================================\r\n");
+        serial_write(" 欢迎使用 Eternal Firmament OS\r\n");
+        serial_write(" 一套从引导器开始自己写的 64 位 UEFI 操作系统。\r\n");
+        serial_write(" 输入 help 或 \\h 可以看到全部命令与功能说明。\r\n");
+        serial_write(" 底部 Dock：终端 系统 工具箱 注册表 游戏\r\n");
+        serial_write("==============================================\r\n");
+        serial_write("\r\n");
+    }
 }

@@ -53,7 +53,14 @@ public-key.asc   安全报告用的 PGP 公钥
 首次启动会弹出语言选择界面（默认中文，15 秒超时自动沿用当前选中项），
 选择存入注册表 `HKLM\System\Lang`。中文走 16×16 点阵字形表（`tools/mkfont_cjk.py`
 从 unifont 生成，只打包用到的字），`fb_text` 直接吃 UTF-8；ASCII 仍是原来的 8×16 字模。
-桌面标题、SYSTEM 面板、TOOLBOX 七页标题、Dock 五项全部中英双语。
+系统名 `Eternal Firmament OS` 是专有名词，两种语言下都不翻译。
+桌面标题、SYSTEM 面板、TOOLBOX 七页标题、Dock 五项、终端欢迎语与 `help` 全部中英双语。
+
+首次进入 shell 时控制台会按所选语言打印欢迎块，并提示输入 `help` 或 `\h`。
+`help` 是完整的功能说明：系统定位、桌面怎么用（窗口/面板/工具箱/注册表/游戏）、
+文件/进程/计算/网络/加密各类命令、36 条命令的中英对照表、快捷键，以及代码量
+（构建时由 `tools/count_code.py` 统计写入 `kernel/include/build_info.h`，
+当前 1.1 万行 / 61 个源文件）。说明超过一屏，按 20 行分页，回显 `-- 更多，按任意键继续 --`。
 
 ## 内核要点
 

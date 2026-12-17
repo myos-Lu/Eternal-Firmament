@@ -36,6 +36,7 @@
 #define SYS_HTTP              33
 #define SYS_TIME              34
 #define SYS_GUI               36
+#define SYS_LANG              37
 
 struct net_info {
     uint8_t mac[6];

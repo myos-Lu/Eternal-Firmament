@@ -121,8 +121,8 @@ shell.o: $(USER_PUBLIC)/shell.c
 
 USER_SRC ?= $(USER_PUBLIC)/shell_user.c
 
-user_code.bin: $(USER_SRC) $(USER_PUBLIC)/user.ld
-	$(CC) -c -nostdlib -ffreestanding -ffunction-sections -fdata-sections -mno-red-zone -fno-pic -fno-pie -O0 -Wall -o user_code.o $(USER_SRC)
+user_code.bin: $(USER_SRC) $(USER_PUBLIC)/user.ld $(KERNEL_INC)/build_info.h
+	$(CC) -c -nostdlib -ffreestanding -ffunction-sections -fdata-sections -mno-red-zone -fno-pic -fno-pie -O0 -Wall -I$(KERNEL_INC) -o user_code.o $(USER_SRC)
 	$(LD) -nostdlib -T $(USER_PUBLIC)/user.ld -o user_code.elf user_code.o
 	objcopy -O binary user_code.elf $@
 
@@ -132,7 +132,12 @@ user_blob.o: $(USER_PUBLIC)/user_blob.S user_code.bin
 user_image.o: $(KI_DIR)/user_image.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(KERNEL): $(KERNEL_OBJS)
+SRC_LIST = $(shell find boot kernel drivers users/public -type f \( -name '*.c' -o -name '*.h' -o -name '*.S' -o -name '*.s' -o -name '*.ld' \))
+
+$(KERNEL_INC)/build_info.h: $(SRC_LIST) tools/count_code.py
+	@python3 tools/count_code.py $@
+
+$(KERNEL): $(KERNEL_OBJS) $(KERNEL_INC)/build_info.h
 	$(LD) -nostdlib -T $(KI_DIR)/kernel.ld -e _start -o $@ $(KERNEL_OBJS)
 
 $(IMAGE): $(BOOTLOADER) $(KERNEL)

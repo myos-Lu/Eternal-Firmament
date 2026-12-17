@@ -2,7 +2,8 @@
 import re
 
 HEX = "/tmp/tools/usr/share/unifont/unifont.hex"
-SRC = ["kernel/sys/i18n.c", "kernel/ki/main.c", "kernel/gfx/wm.c"]
+SRC = ["kernel/sys/i18n.c", "kernel/ki/main.c", "kernel/gfx/wm.c",
+       "users/public/shell_user.c"]
 
 
 def wanted():

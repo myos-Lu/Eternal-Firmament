@@ -1,3 +1,5 @@
+#include "build_info.h"
+
 typedef unsigned long u64;
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -34,6 +36,7 @@ typedef unsigned char u8;
 #define SYS_HTTP      33
 #define SYS_TIME      34
 #define SYS_GUI       36
+#define SYS_LANG     37
 #define SYS_READ_KEY 31
 #define SYS_EXIT     60
 
@@ -173,7 +176,25 @@ static const char kCmdUsage[CMD_COUNT][26] = {
     "cp <src> <dst>", "mv <src> <dst>", "net", "ping <a.b.c.d>", "ast", "astping [a.b.c.d]", "dns <name>", "udp <ip> <port> <text>", "http <host> [path]", "gui"
 };
 
-static const char kCmdDesc[CMD_COUNT][44] = {
+static const char kCmdDescZh[CMD_COUNT][72] = {
+    "显示本帮助", "同 help", "系统信息，见 ef -h", "退出用户态",
+    "列出任务与 pillar 强度", "查看物理内存占用",
+    "显示开机以来的 tick", "查看当前任务调度状态",
+    "睡眠指定毫秒", "重启机器",
+    "整数四则运算，例 calc 1+2*3", "原样打印文字",
+    "把一条命令重复 n 次", "最近 10 条命令历史",
+    "CPU 厂商与特性", "用 rdtsc 计时固定循环",
+    "打印一个伪随机数",
+    "列目录", "查看文件内容", "写文件，-a 追加",
+    "新建目录", "删除文件", "切换目录", "显示当前路径",
+    "查看文件系统块占用", "编辑文件（^S 保存 ^Q 退出）",
+    "复制文件", "改名或移动",
+    "查看网卡与地址", "发 ICMP echo",
+    "查看 AST 安全层状态", "通过 ICMP 跑 ASTS 帧", "UDP 解析域名",
+    "发 UDP 并打印回显", "TCP/HTTP 取页面", "重绘合成桌面"
+};
+
+static const char kCmdDesc[CMD_COUNT][72] = {
     "Show this help", "Same as help", "System info, see ef -h", "Leave user mode",
     "List tasks and pillar heights", "Show physical memory usage",
     "Show ticks since boot", "Show current task's pillar state",
@@ -260,27 +281,39 @@ static void no_such_cmd(const char *what, const char *arg) {
     write_str(" commands\r\n");
 }
 
-static void cmd_help(int argc, char **argv) {
-    if (argc >= 2) {
-        int i = cmd_lookup(argv[1]);
-        if (i < 0) {
-            no_such_cmd("no such command", argv[1]);
-            return;
-        }
-        write_str("usage: ");
-        write_str(kCmdUsage[i]);
-        write_str("\r\n");
-        write_str(kCmdDesc[i]);
-        write_str("\r\n");
-        return;
+static int ui_lang(void) {
+    long v = sys3(SYS_LANG, 0, 0, 0);
+    return v == 1 ? 1 : 0;
+}
+
+static int hp_en;
+static int hp_lines;
+
+static void hp(const char *t);
+
+static void hp_more(void) {
+    write_str(hp_en ? "\r\n-- more, press any key --" : "\r\n-- 更多，按任意键继续 --");
+    (void)sys3(SYS_READ_KEY, 0, 0, 0);
+    for (int i = 0; i < 42; i++) write_str("\b");
+    for (int i = 0; i < 42; i++) write_str(" ");
+    for (int i = 0; i < 42; i++) write_str("\b");
+}
+
+static void hp(const char *t) {
+    char b[2];
+    b[1] = 0;
+    while (*t) {
+        b[0] = *t++;
+        write_str(b);
+        if (b[0] == '\n' && ++hp_lines % 20 == 0) hp_more();
     }
+}
 
-    write_str("Eternal Firmament OS shell (ring3)\r\n");
-
+static void help_cmd_table(int en) {
     int last = 0;
     for (int i = 0; i < CMD_COUNT; i++) {
         if (kCmdGroup[i] != last) {
-            write_str("\r\n");
+            hp("\r\n");
             last = kCmdGroup[i];
         }
         char line[30];
@@ -290,15 +323,134 @@ static void cmd_help(int argc, char **argv) {
         while (*u && n < 27) line[n++] = *u++;
         line[n] = 0;
         write_pad(line, 27);
-        write_str(kCmdDesc[i]);
+        hp(en ? kCmdDesc[i] : kCmdDescZh[i]);
+        hp("\r\n");
+    }
+}
+
+static void help_zh(void) {
+    hp("\r\n Eternal Firmament OS 使用说明\r\n");
+    hp(" ==============================\r\n\r\n");
+
+    hp(" 这是什么\r\n");
+    hp("   一套从引导器开始自己写的 64 位 UEFI 操作系统：自己的引导器、\r\n");
+    hp("   内核、调度器、文件系统、TCP/IP 协议栈、AES 加密层和窗口系统。\r\n");
+    hp("   不用 Linux，不用 POSIX，没有第三方内核代码。\r\n\r\n");
+
+    hp(" 界面怎么用\r\n");
+    hp("   窗口   拖动标题栏移动，Tab 轮换焦点，底部 Dock 切换五个窗口。\r\n");
+    hp("   终端   就是当前这个窗口，命令不区分大小写以外的任何语法糖。\r\n");
+    hp("   系统   右上角面板：tick、鼠标坐标、网络、AES 自检、帧率。\r\n");
+    hp("   工具箱 七页：性能 任务 磁盘 网络 系统 时间 计算器，方向键或 1-7 翻页。\r\n");
+    hp("   注册表 Dock 上的“注册表”：HKLM / HKCU 键值树，可以改、可以存盘。\r\n");
+    hp("   游戏    Dock 上的“游戏”：PONG，空格暂停，r 重开，方向键控制挡板。\r\n");
+    hp("   语言    注册表 HKLM\\System\\Lang 改成 0（中文）或 1（英文）重启生效。\r\n\r\n");
+
+    hp(" 能做什么\r\n");
+    hp("   文件    ls cat write mkdir rmdir rm cp mv cd pwd df edit\r\n");
+    hp("   进程    ps mem uptime stat sleep reboot\r\n");
+    hp("   计算    calc echo repeat rand bench cpu\r\n");
+    hp("   网络    net ping dns udp http\r\n");
+    hp("   加密    ast astping（AES-256-GCM / ChaCha20 自检与帧往返）\r\n");
+    hp("   界面    gui（整屏重绘一次）\r\n\r\n");
+
+    hp(" 代码量\r\n");
+    hp("   合计 ");
+    write_num(EF_CODE_LINES);
+    hp(" 行，");
+    write_num(EF_CODE_FILES);
+    hp(" 个源文件：引导器 ");
+    write_num(EF_CODE_BOOT);
+    hp(" 行，内核 ");
+    write_num(EF_CODE_KERNEL);
+    hp(" 行，驱动 ");
+    write_num(EF_CODE_DRIVERS);
+    hp(" 行，用户态 ");
+    write_num(EF_CODE_USER);
+    hp(" 行。\r\n\r\n");
+
+    hp(" 命令一览\r\n");
+    help_cmd_table(0);
+
+    hp("\r\n 快捷键\r\n");
+    hp("   Tab 补全，上/下 历史，Ctrl-P/N 历史，Ctrl-A/E 行首行尾，\r\n");
+    hp("   Ctrl-B/F 移动，Ctrl-K 删到行尾，Ctrl-U 删到行首，Ctrl-W 删词，\r\n");
+    hp("   Ctrl-Y 粘贴，Ctrl-T 交换，Ctrl-L 清屏，Ctrl-C 取消。\r\n\r\n");
+    hp(" 想看某一条命令的详细用法：help <命令名>\r\n\r\n");
+}
+
+static void help_en(void) {
+    hp("\r\n Eternal Firmament OS - user guide\r\n");
+    hp(" =================================\r\n\r\n");
+
+    hp(" What this is\r\n");
+    hp("   A 64-bit UEFI operating system written from scratch: its own\r\n");
+    hp("   bootloader, kernel, scheduler, filesystem, TCP/IP stack, AES layer\r\n");
+    hp("   and window system. No Linux, no POSIX, no third-party kernel code.\r\n\r\n");
+
+    hp(" The desktop\r\n");
+    hp("   windows  drag a title bar, Tab cycles focus, dock switches 5 windows\r\n");
+    hp("   term     this window; the shell below\r\n");
+    hp("   system   top right panel: ticks, mouse, net, AES self test, fps\r\n");
+    hp("   toolbox  7 pages: PERF TASK DISK NET SYS TIME CALC, arrows or 1-7\r\n");
+    hp("   regedit  REG on the dock: HKLM / HKCU key tree, editable, persists\r\n");
+    hp("   game     GAME on the dock: PONG, space pause, r restart\r\n");
+    hp("   language HKLM\\System\\Lang = 0 (zh) or 1 (en), then reboot\r\n\r\n");
+
+    hp(" What you can do\r\n");
+    hp("   files    ls cat write mkdir rmdir rm cp mv cd pwd df edit\r\n");
+    hp("   process  ps mem uptime stat sleep reboot\r\n");
+    hp("   compute  calc echo repeat rand bench cpu\r\n");
+    hp("   network  net ping dns udp http\r\n");
+    hp("   crypto   ast astping (AES-256-GCM / ChaCha20 self test and frames)\r\n");
+    hp("   display  gui (repaint the whole desktop once)\r\n\r\n");
+
+    hp(" Code size\r\n");
+    hp("   ");
+    write_num(EF_CODE_LINES);
+    hp(" lines in ");
+    write_num(EF_CODE_FILES);
+    hp(" source files: bootloader ");
+    write_num(EF_CODE_BOOT);
+    hp(", kernel ");
+    write_num(EF_CODE_KERNEL);
+    hp(", drivers ");
+    write_num(EF_CODE_DRIVERS);
+    hp(", user space ");
+    write_num(EF_CODE_USER);
+    hp(".\r\n\r\n");
+
+    hp(" Commands\r\n");
+    help_cmd_table(1);
+
+    hp("\r\n Keys\r\n");
+    hp("   Tab complete, Up/Down history, Ctrl-P/N history, Ctrl-A/E line\r\n");
+    hp("   start/end, Ctrl-B/F move, Ctrl-K kill to end, Ctrl-U kill to start,\r\n");
+    hp("   Ctrl-W kill word, Ctrl-Y yank, Ctrl-T swap, Ctrl-L clear, Ctrl-C cancel\r\n\r\n");
+    hp(" help <command> shows the usage line of one command\r\n\r\n");
+}
+
+static void cmd_help(int argc, char **argv) {
+    int en = ui_lang();
+    hp_en = en;
+    hp_lines = 0;
+
+    if (argc >= 2) {
+        int i = cmd_lookup(argv[1]);
+        if (i < 0) {
+            no_such_cmd("no such command", argv[1]);
+            return;
+        }
+        write_str("usage: ");
+        write_str(kCmdUsage[i]);
         write_str("\r\n");
+        write_str(en ? kCmdDesc[i] : kCmdDescZh[i]);
+        write_str("\r\n");
+        return;
     }
 
-    write_str("\r\n");
-    write_str("  keys  Tab complete, Up/Down history, Ctrl-P/N history\r\n");
-    write_str("        Ctrl-A line start, Ctrl-E line end, Ctrl-B/F move\r\n");
-    write_str("        Ctrl-K kill to end, Ctrl-U kill to start, Ctrl-W kill word\r\n");
-    write_str("        Ctrl-Y yank, Ctrl-T swap, Ctrl-L clear, Ctrl-C cancel\r\n");
+    if (en) help_en();
+    else help_zh();
 }
 
 struct fsinfo {

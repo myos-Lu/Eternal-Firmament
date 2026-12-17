@@ -253,8 +253,17 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
             i18n_first_boot();
         }
         serial_write("I18N: ui language ");
-        serial_print_hex((uint64_t)i18n_lang());
+        {
+            uint64_t v = (uint64_t)i18n_lang();
+            char b[8];
+            int i = 7;
+            b[i] = 0;
+            if (v == 0) b[--i] = '0';
+            while (v) { b[--i] = (char)('0' + (v % 10)); v /= 10; }
+            serial_write(&b[i]);
+        }
         serial_write("\r\n");
+        i18n_welcome();
     }
 
     if (fb_ready()) {

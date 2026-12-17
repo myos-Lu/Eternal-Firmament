@@ -45,5 +45,6 @@ const char *i18n_dock_default(void);
 int i18n_load(void);
 void i18n_save(int l);
 int i18n_first_boot(void);
+void i18n_welcome(void);
 
 #endif

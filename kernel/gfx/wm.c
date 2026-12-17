@@ -176,34 +176,71 @@ static void draw_desktop(void) {
     launcher_draw(w, h);
 }
 
-static char gtext[26][100];
+static unsigned short gtext[26][100];
 static int gr, gc;
 static unsigned char row_dirty[26];
 static int row_any;
+static int u8_left;
+static unsigned u8_acc;
+
+static void term_scroll(void) {
+    for (int r = 1; r < 24; r++)
+        for (int c = 0; c < 100; c++) gtext[r-1][c] = gtext[r][c];
+    for (int c = 0; c < 100; c++) gtext[23][c] = 0;
+    gr = 23;
+    for (int r = 0; r < 24; r++) row_dirty[r] = 1;
+}
+
+static void term_put_cp(unsigned cp) {
+    int width = cp < 0x80 ? 1 : 2;
+    if (gc + width > 80) {
+        gc = 0;
+        gr++;
+        if (gr >= 24) term_scroll();
+    }
+    gtext[gr][gc++] = (unsigned short)cp;
+    if (width == 2) gtext[gr][gc++] = 0;
+}
 
 void wm_putc(char ch) {
-    if (ch == '\r') { gc = 0; return; }
-    if (ch == '\n') { gc = 0; gr++; }
-    else if (ch == '\b') { if (gc > 0) gc--; }
-    else if (ch >= 0x20 && ch <= 0x7E) {
-        if (gc >= 80) { gc = 0; gr++; }
-        if (gr >= 24) {
-            for (int r = 1; r < 24; r++)
-                for (int c = 0; c < 100; c++) gtext[r-1][c] = gtext[r][c];
-            for (int c = 0; c < 100; c++) gtext[23][c] = 0;
-            gr = 23;
+    unsigned char b = (unsigned char)ch;
+
+    if (u8_left) {
+        if ((b & 0xC0) == 0x80) {
+            u8_acc = (u8_acc << 6) | (b & 0x3F);
+            if (--u8_left == 0) {
+                term_put_cp(u8_acc);
+                row_dirty[gr < 24 ? gr : 23] = 1;
+                row_any = 1;
+            }
+            return;
         }
-        gtext[gr][gc++] = ch;
+        u8_left = 0;
+    }
+
+    if (b >= 0xC0) {
+        if ((b & 0xE0) == 0xC0) { u8_left = 1; u8_acc = b & 0x1F; }
+        else if ((b & 0xF0) == 0xE0) { u8_left = 2; u8_acc = b & 0x0F; }
+        else if ((b & 0xF8) == 0xF0) { u8_left = 3; u8_acc = b & 0x07; }
+        return;
+    }
+    if (b >= 0x80) return;
+
+    if (b == '\r') { gc = 0; return; }
+    if (b == '\n') {
+        gc = 0;
+        gr++;
+        if (gr >= 24) term_scroll();
+    } else if (b == '\b') {
+        if (gc > 0) {
+            gc--;
+            if (gc > 0 && gtext[gr][gc] == 0) gc--;
+        }
+    } else if (b >= 0x20) {
+        term_put_cp(b);
     }
     row_dirty[gr < 24 ? gr : 23] = 1;
     row_any = 1;
-    if (gr >= 24) {
-        for (int r = 1; r < 24; r++)
-            for (int c = 0; c < 100; c++) gtext[r-1][c] = gtext[r][c];
-        for (int c = 0; c < 100; c++) gtext[23][c] = 0;
-        gr = 23;
-        for (int r = 0; r < 24; r++) row_dirty[r] = 1;
-    }
 }
 
 static int rect_overlap(int ax, int ay, int aw, int ah, int bx, int by, int bw, int bh) {
@@ -226,12 +263,24 @@ static int tw_rows(struct wm_window *w) { int r = (w->h - 30) / 16; return r > 2
 static void draw_term_row(struct wm_window *w, int r) {
     int cols = tw_cols(w);
     fb_rect(w->x + 3, w->y + 29 + r * 16, cols * 8, 16, 0x0B1220);
-    char line[160];
+    char line[420];
     int n = 0;
-    for (int c = 0; c < cols && c < 99; c++) {
-        unsigned char ch = (unsigned char)gtext[r][c];
-        line[n++] = (ch >= 0x20 && ch <= 0x7E) ? (char)ch : ' ';
+    for (int c = 0; c < cols && c < 99 && n < 400; c++) {
+        unsigned cp = gtext[r][c];
+        if (cp == 0) continue;
+        if (cp < 0x20 || (cp >= 0x7F && cp < 0xA0)) cp = ' ';
+        if (cp < 0x80) {
+            line[n++] = (char)cp;
+        } else if (cp < 0x800) {
+            line[n++] = (char)(0xC0 | (cp >> 6));
+            line[n++] = (char)(0x80 | (cp & 0x3F));
+        } else {
+            line[n++] = (char)(0xE0 | (cp >> 12));
+            line[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            line[n++] = (char)(0x80 | (cp & 0x3F));
+        }
     }
+    line[n] = 0;
     while (n > 0 && line[n-1] == ' ') n--;
     line[n] = 0;
     if (n > 0) fb_text(w->x + 3, w->y + 29 + r * 16, line, 0xCFE8FF, 1);
@@ -480,7 +529,7 @@ void wm_frame(void) {
         w->tick(w->arg);
         have_live = 1;
     }
-    if (term_dirty()) wm_term_fast();
+    if (row_any) wm_term_fast();
     if (clock_due) {
         clock_due = 0;
         wm_second_tick();

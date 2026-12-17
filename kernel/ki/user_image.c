@@ -37,7 +37,7 @@ void user_image_load(void) {
         uintptr_t phys = pmm_alloc_page();
         if (!phys) return;
         copy_page((uint64_t)phys, user_blob_start + off, len);
-        mmu_map_user(USER_CODE_BASE + off, (uint64_t)phys, 0);
+        mmu_map_user(USER_CODE_BASE + off, (uint64_t)phys, 1);
     }
 
     for (int i = 1; i <= USER_STACK_PAGES; i++) {

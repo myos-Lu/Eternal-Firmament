@@ -1,4 +1,5 @@
 #include "syscall.h"
+#include "i18n.h"
 #include "rtc.h"
 #include "sched.h"
 #include "vfs.h"
@@ -304,6 +305,9 @@ void syscall_handler(struct regs *r) {
             r->rax = (uint64_t)((ast_ready() ? 0x100u : 0u) | (uint32_t)(ast_last_suite() & 0xFF));
             break;
         }
+        case SYS_LANG:
+            r->rax = (uint64_t)i18n_lang();
+            break;
         case SYS_SYNC:
             r->rax = (uint64_t)vfs_sync();
             break;
