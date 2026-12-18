@@ -37,6 +37,7 @@ typedef unsigned char u8;
 #define SYS_TIME      34
 #define SYS_GUI       36
 #define SYS_LANG     37
+#define SYS_POWEROFF 38
 #define SYS_READ_KEY 31
 #define SYS_EXIT     60
 
@@ -158,14 +159,15 @@ static void cpuid_(u32 leaf, u32 *a, u32 *b, u32 *c, u32 *d) {
     __asm__ volatile ("cpuid" : "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d) : "a"(leaf));
 }
 
-#define CMD_COUNT 36
+#define CMD_COUNT 38
 
 static const char kCmdName[CMD_COUNT][10] = {
     "help", "\\h", "ef", "exit",
     "ps", "mem", "uptime", "stat", "sleep", "reboot",
     "calc", "echo", "repeat", "history", "cpu", "bench", "rand",
     "ls", "cat", "write", "mkdir", "rm", "cd", "pwd", "df", "edit", "cp", "mv",
-    "net", "ping", "ast", "astping", "dns", "udp" , "http", "gui"
+    "net", "ping", "ast", "astping", "dns", "udp" , "http", "gui",
+    "shutdown", "poweroff"
 };
 
 static const char kCmdUsage[CMD_COUNT][26] = {
@@ -173,7 +175,8 @@ static const char kCmdUsage[CMD_COUNT][26] = {
     "ps", "mem", "uptime", "stat", "sleep <ms>", "reboot",
     "calc <expr>", "echo <text>", "repeat <n> <cmd>", "history", "cpu", "bench", "rand [max]",
     "ls [path]", "cat <file>", "write [-a] <file> <text>", "mkdir <dir>", "rm [-r] <path>", "cd <dir>", "pwd", "df", "edit <file>",
-    "cp <src> <dst>", "mv <src> <dst>", "net", "ping <a.b.c.d>", "ast", "astping [a.b.c.d]", "dns <name>", "udp <ip> <port> <text>", "http <host> [path]", "gui"
+    "cp <src> <dst>", "mv <src> <dst>", "net", "ping <a.b.c.d>", "ast", "astping [a.b.c.d]", "dns <name>", "udp <ip> <port> <text>", "http <host> [path]", "gui",
+    "shutdown", "poweroff"
 };
 
 static const char kCmdDescZh[CMD_COUNT][72] = {
@@ -191,7 +194,8 @@ static const char kCmdDescZh[CMD_COUNT][72] = {
     "复制文件", "改名或移动",
     "查看网卡与地址", "发 ICMP echo",
     "查看 AST 安全层状态", "通过 ICMP 跑 ASTS 帧", "UDP 解析域名",
-    "发 UDP 并打印回显", "TCP/HTTP 取页面", "重绘合成桌面"
+    "发 UDP 并打印回显", "TCP/HTTP 取页面", "重绘合成桌面",
+    "关闭计算机（ACPI S5）", "同 shutdown"
 };
 
 static const char kCmdDesc[CMD_COUNT][72] = {
@@ -208,7 +212,8 @@ static const char kCmdDesc[CMD_COUNT][72] = {
     "Show filesystem block usage", "Edit a file (^S save, ^Q quit)",
     "Copy a file", "Rename or move a path",
     "Show network adapter and address", "Send an ICMP echo to an address",
-    "Show AST security layer status", "Round-trip an ASTS frame over ICMP", "Resolve a host name over UDP", "Send UDP and print the echo", "Fetch a page over TCP/HTTP", "Repaint the composited desktop"
+    "Show AST security layer status", "Round-trip an ASTS frame over ICMP", "Resolve a host name over UDP", "Send UDP and print the echo", "Fetch a page over TCP/HTTP", "Repaint the composited desktop",
+    "Power the machine off (ACPI S5)", "Same as shutdown"
 };
 
 static const unsigned char kCmdGroup[CMD_COUNT] = {
@@ -216,7 +221,8 @@ static const unsigned char kCmdGroup[CMD_COUNT] = {
     2, 2, 2, 2, 2, 2,
     4, 4, 4, 4, 4, 4, 4, 3,
     3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-    4, 4, 4, 4, 4, 4, 4
+    4, 4, 4, 4, 4, 4, 4,
+    2, 2
 };
 
 static int cmd_lookup(const char *name) {
@@ -293,19 +299,33 @@ static void hp(const char *t);
 
 static void hp_more(void) {
     write_str(hp_en ? "\r\n-- more, press any key --" : "\r\n-- 更多，按任意键继续 --");
-    (void)sys3(SYS_READ_KEY, 0, 0, 0);
-    for (int i = 0; i < 42; i++) write_str("\b");
-    for (int i = 0; i < 42; i++) write_str(" ");
-    for (int i = 0; i < 42; i++) write_str("\b");
+    for (;;) {
+        long c = sys3(SYS_READ_KEY, 0, 0, 0);
+        if (c > 0 || c == -1) break;
+        sys3(SYS_SLEEP, 30, 0, 0);
+    }
+    write_str("\r");
+    for (int i = 0; i < 78; i++) write_str(" ");
+    write_str("\r");
 }
 
 static void hp(const char *t) {
     char b[2];
     b[1] = 0;
+    static int prev_nl;
     while (*t) {
         b[0] = *t++;
         write_str(b);
-        if (b[0] == '\n' && ++hp_lines % 20 == 0) hp_more();
+        if (b[0] == '\n') {
+            hp_lines++;
+            if (hp_lines >= 18 && prev_nl) {
+                hp_more();
+                hp_lines = 0;
+            }
+            prev_nl = 1;
+        } else if (b[0] != '\r') {
+            prev_nl = 0;
+        }
     }
 }
 
@@ -338,7 +358,8 @@ static void help_zh(void) {
     hp("   不用 Linux，不用 POSIX，没有第三方内核代码。\r\n\r\n");
 
     hp(" 界面怎么用\r\n");
-    hp("   窗口   拖动标题栏移动，Tab 轮换焦点，底部 Dock 切换五个窗口。\r\n");
+    hp("   窗口   拖动标题栏移动，Tab 轮换焦点，底部 Dock 切换窗口。\r\n");
+    hp("   关机   Dock 最右的“关机”：直接断电（ACPI S5），也可输入 shutdown。\r\n");
     hp("   终端   就是当前这个窗口，命令不区分大小写以外的任何语法糖。\r\n");
     hp("   系统   右上角面板：tick、鼠标坐标、网络、AES 自检、帧率。\r\n");
     hp("   工具箱 七页：性能 任务 磁盘 网络 系统 时间 计算器，方向键或 1-7 翻页。\r\n");
@@ -348,7 +369,7 @@ static void help_zh(void) {
 
     hp(" 能做什么\r\n");
     hp("   文件    ls cat write mkdir rmdir rm cp mv cd pwd df edit\r\n");
-    hp("   进程    ps mem uptime stat sleep reboot\r\n");
+    hp("   进程    ps mem uptime stat sleep reboot shutdown\r\n");
     hp("   计算    calc echo repeat rand bench cpu\r\n");
     hp("   网络    net ping dns udp http\r\n");
     hp("   加密    ast astping（AES-256-GCM / ChaCha20 自检与帧往返）\r\n");
@@ -389,7 +410,8 @@ static void help_en(void) {
     hp("   and window system. No Linux, no POSIX, no third-party kernel code.\r\n\r\n");
 
     hp(" The desktop\r\n");
-    hp("   windows  drag a title bar, Tab cycles focus, dock switches 5 windows\r\n");
+    hp("   windows  drag a title bar, Tab cycles focus, dock switches windows\r\n");
+    hp("   power    POWER at the right end of the dock: ACPI S5, same as shutdown\r\n");
     hp("   term     this window; the shell below\r\n");
     hp("   system   top right panel: ticks, mouse, net, AES self test, fps\r\n");
     hp("   toolbox  7 pages: PERF TASK DISK NET SYS TIME CALC, arrows or 1-7\r\n");
@@ -399,7 +421,7 @@ static void help_en(void) {
 
     hp(" What you can do\r\n");
     hp("   files    ls cat write mkdir rmdir rm cp mv cd pwd df edit\r\n");
-    hp("   process  ps mem uptime stat sleep reboot\r\n");
+    hp("   process  ps mem uptime stat sleep reboot shutdown\r\n");
     hp("   compute  calc echo repeat rand bench cpu\r\n");
     hp("   network  net ping dns udp http\r\n");
     hp("   crypto   ast astping (AES-256-GCM / ChaCha20 self test and frames)\r\n");
@@ -705,6 +727,13 @@ static void cmd_sleep(int argc, char **argv) {
 static void cmd_reboot(void) {
     write_str("rebooting...\r\n");
     sys3(SYS_REBOOT, 0, 0, 0);
+    while (1) { }
+}
+
+static void cmd_shutdown(void) {
+    write_str(ui_lang() ? "powering off...\r\n" : "正在关闭系统...\r\n");
+    sys3(SYS_POWEROFF, 0, 0, 0);
+    write_str("shutdown: ACPI not available, halted\r\n");
     while (1) { }
 }
 
@@ -1652,6 +1681,8 @@ static void dispatch(struct shell_ctx *ctx, int argc, char **argv) {
     case 33: cmd_udp(argc, argv); return;
     case 34: cmd_http(argc, argv); return;
     case 35: cmd_gui(argc, argv); return;
+    case 36: cmd_shutdown(); return;
+    case 37: cmd_shutdown(); return;
     default:
         no_such_cmd("unknown command", argv[0]);
         return;

@@ -1,11 +1,11 @@
 #ifndef BUILD_INFO_H
 #define BUILD_INFO_H
 
-#define EF_CODE_LINES 11308
-#define EF_CODE_FILES 61
+#define EF_CODE_LINES 11383
+#define EF_CODE_FILES 62
 #define EF_CODE_BOOT 263
-#define EF_CODE_KERNEL 6645
+#define EF_CODE_KERNEL 6689
 #define EF_CODE_DRIVERS 2234
-#define EF_CODE_USER 2166
+#define EF_CODE_USER 2197
 
 #endif

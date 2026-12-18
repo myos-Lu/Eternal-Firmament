@@ -37,6 +37,7 @@
 #define SYS_TIME              34
 #define SYS_GUI               36
 #define SYS_LANG              37
+#define SYS_POWEROFF          38
 
 struct net_info {
     uint8_t mac[6];

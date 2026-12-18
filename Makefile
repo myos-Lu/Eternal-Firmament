@@ -26,7 +26,7 @@ BOOTLOADER = bootloader.efi
 KERNEL     = kernel.elf
 IMAGE      = disk.img
 
-KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o ata.o efs.o vfs.o net.o ast.o ahci.o fb.o mouse.o wm.o rtc.o user_image.o toolbox.o launcher.o pong.o regedit.o registry.o i18n.o user_blob.o
+KERNEL_OBJS = entry.o irq.o kernel.o utils.o pmm.o paging.o sched.o idt.o syscall.o irq_handler.o keyboard.o ata.o efs.o vfs.o net.o ast.o ahci.o fb.o mouse.o wm.o rtc.o user_image.o toolbox.o launcher.o pong.o regedit.o registry.o i18n.o power.o user_blob.o
 
 .PHONY: all clean run iso
 
@@ -130,6 +130,9 @@ user_blob.o: $(USER_PUBLIC)/user_blob.S user_code.bin
 	$(CC) -c -nostdlib -ffreestanding -mno-red-zone -fno-pic -fno-pie -o $@ $<
 
 user_image.o: $(KI_DIR)/user_image.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+power.o: $(KI_DIR)/power.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 SRC_LIST = $(shell find boot kernel drivers users/public -type f \( -name '*.c' -o -name '*.h' -o -name '*.S' -o -name '*.s' -o -name '*.ld' \))

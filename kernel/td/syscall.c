@@ -1,5 +1,7 @@
 #include "syscall.h"
 #include "i18n.h"
+extern void power_off(void);
+extern void power_reboot_acpi(void);
 #include "rtc.h"
 #include "sched.h"
 #include "vfs.h"
@@ -119,8 +121,7 @@ void syscall_handler(struct regs *r) {
             break;
         }
         case SYS_REBOOT:
-            outb_port(0x64, 0xFE);
-            while (1) __asm__ volatile ("hlt");
+            power_reboot_acpi();
             break;
         case SYS_STAT: {
             struct task_stat st;
@@ -305,6 +306,10 @@ void syscall_handler(struct regs *r) {
             r->rax = (uint64_t)((ast_ready() ? 0x100u : 0u) | (uint32_t)(ast_last_suite() & 0xFF));
             break;
         }
+        case SYS_POWEROFF:
+            power_off();
+            r->rax = 0;
+            break;
         case SYS_LANG:
             r->rax = (uint64_t)i18n_lang();
             break;

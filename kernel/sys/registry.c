@@ -211,8 +211,9 @@ int reg_init(void) {
     reg_set_int("HKLM\\Software\\Toolbox", "Page", 0);
     reg_set_int("HKLM\\Software\\Toolbox", "Refresh", 1);
 
-    reg_set_int("HKLM\\Software\\Launcher", "Count", 5);
-    reg_set_str("HKLM\\Software\\Launcher", "Items", "TERM|SYSTEM|TOOLBOX|REG|GAME");
+    reg_set_int("HKLM\\Software\\Launcher", "Count", 6);
+    reg_set_str("HKLM\\Software\\Launcher", "Items",
+                "TERM|SYSTEM|TOOLBOX|REG|GAME|POWER");
     reg_set_int("HKLM\\Software\\Launcher", "Dock", 1);
 
     reg_set_str("HKLM\\Software\\Game", "Name", "Firmament Pong");

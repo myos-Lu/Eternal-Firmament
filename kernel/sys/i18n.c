@@ -51,7 +51,7 @@ static const struct i18n_entry strings[I_COUNT] = {
 static int lang = LANG_ZH;
 
 static const char *dock_items(int l) {
-    return l == LANG_EN ? "TERM|SYSTEM|TOOLBOX|REG|GAME" : "终端|系统|工具箱|注册表|游戏";
+    return l == LANG_EN ? "TERM|SYSTEM|TOOLBOX|REG|GAME|POWER" : "终端|系统|工具箱|注册表|游戏|关机";
 }
 
 int i18n_lang(void) { return lang; }
@@ -292,7 +292,7 @@ void i18n_welcome(void) {
         serial_write(" Welcome to Eternal Firmament OS\r\n");
         serial_write(" A 64-bit UEFI operating system written from scratch.\r\n");
         serial_write(" Type help, or \\h, to see everything it can do.\r\n");
-        serial_write(" Dock: TERM SYSTEM TOOLBOX REG GAME\r\n");
+        serial_write(" Dock: TERM SYSTEM TOOLBOX REG GAME POWER\r\n");
         serial_write("==============================================\r\n");
         serial_write("\r\n");
     } else {
@@ -301,7 +301,7 @@ void i18n_welcome(void) {
         serial_write(" 欢迎使用 Eternal Firmament OS\r\n");
         serial_write(" 一套从引导器开始自己写的 64 位 UEFI 操作系统。\r\n");
         serial_write(" 输入 help 或 \\h 可以看到全部命令与功能说明。\r\n");
-        serial_write(" 底部 Dock：终端 系统 工具箱 注册表 游戏\r\n");
+        serial_write(" 底部 Dock：终端 系统 工具箱 注册表 游戏 关机\r\n");
         serial_write("==============================================\r\n");
         serial_write("\r\n");
     }

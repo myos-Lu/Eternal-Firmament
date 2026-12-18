@@ -14,13 +14,14 @@ extern void serial_print_hex(uint64_t v);
 static char names[LAUNCH_MAX][16];
 static int ids[LAUNCH_MAX];
 static int count;
+static int power_slot = -1;
 
 static int slen_(const char *s) { int n = 0; while (s[n]) n++; return n; }
 
 void launcher_init(void) {
     count = 0;
     const char *items = reg_get_str("HKLM\\Software\\Launcher", "Items", i18n_dock_default());
-    int n = reg_get_int("HKLM\\Software\\Launcher", "Count", 5);
+    int n = reg_get_int("HKLM\\Software\\Launcher", "Count", 6);
     if (n > LAUNCH_MAX) n = LAUNCH_MAX;
     if (n <= 0) n = 1;
 
@@ -52,6 +53,8 @@ const char *launcher_name(int i) {
 
 static int item_x(int i) { return 10 + i * (ITEM_W + ITEM_GAP); }
 
+void launcher_power(int slot) { power_slot = slot; }
+
 int launcher_slot_at(int mx, int my) {
     int sh = fb_height();
     if (my < sh - BAR_H || my >= sh) return -1;
@@ -65,6 +68,11 @@ int launcher_slot_at(int mx, int my) {
 int launcher_click(int mx, int my) {
     int i = launcher_slot_at(mx, my);
     if (i < 0) return 0;
+    if (i == power_slot) {
+        extern void power_off(void);
+        power_off();
+        return 1;
+    }
     if (ids[i] >= 0) {
         wm_toggle_visible(ids[i]);
     }
@@ -78,7 +86,7 @@ void launcher_draw(int sw, int sh) {
 
     for (int i = 0; i < count; i++) {
         int x = item_x(i);
-        int on = ids[i] >= 0 && wm_visible(ids[i]);
+        int on = i == power_slot ? 0 : (ids[i] >= 0 && wm_visible(ids[i]));
         fb_rect(x, y0 + 4, ITEM_W, BAR_H - 8, on ? 0x1F4964 : 0x152436);
         if (on) fb_rect(x, y0 + 4, 2, BAR_H - 8, 0x63D0FF);
         int tl = fb_text_width(names[i]);

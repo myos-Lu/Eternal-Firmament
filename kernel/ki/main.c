@@ -303,6 +303,8 @@ void kernel_main(EFI_SYSTEM_TABLE *ST, struct boot_info *info) {
         launcher_bind(2, 2);
         launcher_bind(3, wid_reg);
         launcher_bind(4, wid_game);
+        extern void launcher_power(int slot);
+        launcher_power(5);
         wm_raise(0);
         serial_write("REG: registry ready\r\n");
         serial_write("UI: launcher dock ready\r\n");
